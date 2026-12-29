@@ -296,6 +296,9 @@
   let waveProgress = 0;
   let lastPolarity = 0; // 0 = none, +1 = positive, -1 = negative
   let bridgeLockedTimer = 0; // > 0 locks the quarry bridge flat
+  let tutorialStep = 0; // 0 = rotate ring, 1 = pair + and - blocks, 2 = done
+  let tutorialDragDist = 0;
+  let tutorialDoneTimer = 0;
 
   // Player: Small 2D Quarry Explorer with Obsidian Gyroscope relic
   const player = {
@@ -409,6 +412,14 @@
       if (delta < -Math.PI) delta += Math.PI * 2;
       gyroRings[dragRing].angle += delta;
       gyroRings[dragRing].userVel = delta * 36;
+      if (mode === "playing" && tutorialStep === 0) {
+        tutorialDragDist += Math.abs(delta);
+        if (tutorialDragDist >= 0.9) {
+          tutorialStep = 1;
+          audio.waveUp();
+          addPopup(arena.cx, arena.cy - 34, "GREAT! NOW PAIR + AND -", "#6ee7f8");
+        }
+      }
       lastPointerAngle = angle;
       return;
     }
@@ -486,6 +497,9 @@
     waveProgress = 0;
     lastPolarity = 0;
     bridgeLockedTimer = 0;
+    tutorialStep = 0;
+    tutorialDragDist = 0;
+    tutorialDoneTimer = 0;
 
     prisms = [];
     polarityBlocks = [];
@@ -1000,32 +1014,42 @@
     // Update spin bar
     spinFill.style.width = `${(player.spin / player.maxSpin) * 100}%`;
 
-    // Spawners
-    shardTimer -= dt;
-    if (shardTimer <= 0) {
-      spawnShard();
-      shardTimer = Math.max(0.42, 1.35 - wave * 0.09);
-    }
+    // Level 1 is a calm guided tutorial — pause hostile spawns until Level 2
+    if (wave > 1) {
+      shardTimer -= dt;
+      if (shardTimer <= 0) {
+        spawnShard();
+        shardTimer = Math.max(0.42, 1.35 - wave * 0.09);
+      }
 
-    mineTimer -= dt;
-    if (mineTimer <= 0 && mines.length < Math.min(2 + wave, 7)) {
-      spawnMine();
-      mineTimer = Math.max(1.8, 3.8 - wave * 0.18);
-    }
+      mineTimer -= dt;
+      if (mineTimer <= 0 && mines.length < Math.min(2 + wave, 7)) {
+        spawnMine();
+        mineTimer = Math.max(1.8, 3.8 - wave * 0.18);
+      }
 
-    if (wave >= 2) {
       pulseTimer -= dt;
       if (pulseTimer <= 0) {
         spawnPulse();
         pulseTimer = Math.max(4.4, 8.2 - wave * 0.35);
       }
-    }
 
-    // Shattering obsidian cleavage planes
-    cleavageTimer -= dt;
-    if (cleavageTimer <= 0) {
-      spawnCleavagePlane();
-      cleavageTimer = Math.max(3.6, 6.8 - wave * 0.3);
+      // Shattering obsidian cleavage planes
+      cleavageTimer -= dt;
+      if (cleavageTimer <= 0) {
+        spawnCleavagePlane();
+        cleavageTimer = Math.max(3.6, 6.8 - wave * 0.3);
+      }
+    } else if (tutorialStep === 2) {
+      tutorialDoneTimer -= dt;
+      if (tutorialDoneTimer <= 0) {
+        wave = 2;
+        waveProgress = 0;
+        audio.waveUp();
+        spawnRing(arena.cx, arena.cy, "#ff5d1f", 24, arena.radius, 0.55);
+        addPopup(arena.cx, arena.cy - 44, "WAVE 2", "#ff8a3d");
+        updateHUD();
+      }
     }
 
     for (let i = cleavagePlanes.length - 1; i >= 0; i--) {
@@ -1130,6 +1154,11 @@
           spawnRing(arena.cx, arena.cy, "#6ee7f8", 22, arena.radius * 0.82, 0.55);
           addPopup(arena.cx, arena.cy - 28, "BRIDGE LOCKED", "#6ee7f8");
           addScore(150, arena.cx, arena.cy + 6, "#ffb72b");
+          if (wave === 1 && tutorialStep === 1) {
+            tutorialStep = 2;
+            tutorialDoneTimer = 2.0;
+            addPopup(arena.cx, arena.cy - 56, "TUTORIAL COMPLETE", "#ffd166");
+          }
         } else {
           lastPolarity = b.polarity;
         }
@@ -2045,6 +2074,39 @@
     }
   }
 
+  function drawTutorialPrompt() {
+    if (mode !== "playing" || wave !== 1) return;
+    let label = "";
+    if (tutorialStep === 0) label = "LEVEL 1 · DRAG ANY GYROSCOPE RING TO ROTATE IT";
+    else if (tutorialStep === 1) {
+      label = lastPolarity === 0
+        ? "LEVEL 1 · COLLECT A (+) AND (-) BLOCK TO LOCK THE BRIDGE"
+        : lastPolarity > 0
+          ? "LEVEL 1 · (+) CHARGED — NOW COLLECT A (-) BLOCK"
+          : "LEVEL 1 · (-) CHARGED — NOW COLLECT A (+) BLOCK";
+    } else {
+      label = "LEVEL 1 COMPLETE · ENTERING THE QUARRY...";
+    }
+
+    ctx.save();
+    ctx.font = "700 13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    const textW = ctx.measureText(label).width;
+    const bx = arena.cx - textW * 0.5 - 18;
+    const by = 68;
+    ctx.fillStyle = "rgba(10, 14, 24, 0.78)";
+    ctx.strokeStyle = tutorialStep === 2 ? "#ffd166" : "rgba(110, 231, 248, 0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, textW + 36, 32, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = tutorialStep === 2 ? "#ffd166" : "#e2f7ff";
+    ctx.fillText(label, arena.cx, by + 20.5);
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -2063,6 +2125,7 @@
     drawShards();
     drawGyroscope();
     drawParticles();
+    drawTutorialPrompt();
 
     ctx.restore();
   }
