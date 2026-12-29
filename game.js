@@ -1426,6 +1426,152 @@
     }
   }
 
+  function drawCentralGyroscope() {
+    const cx = arena.cx;
+    const cy = arena.cy;
+    const baseR = Math.min(arena.radius * 0.25, 84);
+    const speedScale = 1 + (wave - 1) * 0.14;
+    const t = time * speedScale;
+    const pulseGlow = pulses.length > 0 ? 1 : 0.45 + 0.2 * Math.sin(time * 2.4);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Stepped obsidian socket pedestal
+    ctx.beginPath();
+    ctx.arc(0, 0, baseR * 1.18, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(8, 10, 16, 0.78)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 130, 50, 0.28)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Subtle radial calibration ticks
+    ctx.strokeStyle = "rgba(110, 231, 248, 0.22)";
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 16; i++) {
+      const a = (Math.PI * 2 * i) / 16 + t * 0.08;
+      const r1 = baseR * (i % 4 === 0 ? 1.02 : 1.08);
+      const r2 = baseR * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+      ctx.stroke();
+    }
+
+    // Helper for a 3D-projected vitric-edge gimbal ring
+    const drawVitricRing = (r, rot, tilt, width, edgeColor, coreColor, pins) => {
+      ctx.save();
+      ctx.rotate(rot);
+      ctx.scale(1, Math.max(0.22, Math.abs(tilt)));
+
+      // Soft outer glass glow
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.strokeStyle = coreColor;
+      ctx.lineWidth = width + 2.6;
+      ctx.globalAlpha = 0.22 * pulseGlow + 0.16;
+      ctx.stroke();
+
+      // Main vitric body
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = "#161d2e";
+      ctx.lineWidth = width;
+      ctx.stroke();
+
+      // Razor specular edge
+      ctx.strokeStyle = edgeColor;
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = edgeColor;
+      ctx.shadowBlur = 10 * pulseGlow;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Cardinal gimbal pivot pins
+      if (pins) {
+        ctx.fillStyle = edgeColor;
+        for (let p = 0; p < pins; p++) {
+          const pa = (Math.PI * 2 * p) / pins;
+          ctx.beginPath();
+          ctx.arc(Math.cos(pa) * r, Math.sin(pa) * r, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    };
+
+    // Ring 1: Outer stabilizer gimbal (cyan vitric edge)
+    drawVitricRing(
+      baseR * 0.96,
+      t * 0.35,
+      Math.cos(t * 0.42),
+      4.5,
+      "#6ee7f8",
+      "rgba(110, 231, 248, 0.5)",
+      4
+    );
+
+    // Ring 2: Secondary skewed gimbal (molten amber edge)
+    drawVitricRing(
+      baseR * 0.78,
+      -t * 0.58 + 0.8,
+      Math.sin(t * 0.53 + 0.4),
+      4,
+      "#ffb72b",
+      "rgba(255, 183, 43, 0.55)",
+      4
+    );
+
+    // Ring 3: Tertiary fast counter-rotating gimbal (violet/ice edge)
+    drawVitricRing(
+      baseR * 0.58,
+      t * 0.92 + 1.7,
+      Math.cos(t * 0.77 + 1.1),
+      3.5,
+      "#a5b4fc",
+      "rgba(165, 180, 252, 0.48)",
+      2
+    );
+
+    // Ring 4: Tight inner containment ring (molten orange edge)
+    drawVitricRing(
+      baseR * 0.38,
+      -t * 1.45,
+      Math.sin(t * 1.15),
+      3,
+      "#ff7a33",
+      "rgba(255, 93, 31, 0.6)",
+      2
+    );
+
+    // Central faceted obsidian glass core
+    const coreR = baseR * 0.2;
+    ctx.save();
+    ctx.rotate(t * 0.6);
+    ctx.shadowColor = pulses.length > 0 ? "#ff5d1f" : "#6ee7f8";
+    ctx.shadowBlur = 18 * pulseGlow;
+    ctx.beginPath();
+    ctx.moveTo(0, -coreR);
+    ctx.lineTo(coreR * 0.88, 0);
+    ctx.lineTo(0, coreR);
+    ctx.lineTo(-coreR * 0.88, 0);
+    ctx.closePath();
+    ctx.fillStyle = "#0e1320";
+    ctx.fill();
+    ctx.strokeStyle = "#e0f7ff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Inner incandescent spark
+    ctx.beginPath();
+    ctx.arc(0, 0, coreR * 0.32, 0, Math.PI * 2);
+    ctx.fillStyle = pulses.length > 0 ? "#ffb72b" : "#6ee7f8";
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -1433,6 +1579,7 @@
     }
 
     drawQuarry();
+    drawCentralGyroscope();
     drawEmbers();
     drawPulses();
     drawPrisms();
