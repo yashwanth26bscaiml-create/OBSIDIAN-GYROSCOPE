@@ -280,6 +280,11 @@ html, body {
   margin-top: 0;
 }
 
+.subtitle.victory {
+  color: var(--cyan-glass);
+  margin-top: 0;
+}
+
 .final-score {
   margin: 10px 0 22px;
   font-size: clamp(42px, 7vw, 64px);

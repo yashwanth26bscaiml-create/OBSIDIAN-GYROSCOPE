@@ -24,6 +24,7 @@
   const gameoverOverlay = document.getElementById("gameover-overlay");
   const playBtn = document.getElementById("play-btn");
   const retryBtn = document.getElementById("retry-btn");
+  const endSubtitleEl = document.getElementById("end-subtitle");
   const finalScoreEl = document.getElementById("final-score");
   const finalBestEl = document.getElementById("final-best");
   const finalWaveEl = document.getElementById("final-wave");
@@ -479,10 +480,52 @@
     startGame();
   });
 
+  let pendingNextLevel = 0;
+
   retryBtn.addEventListener("click", () => {
     audio.ensure();
-    startGame();
+    if (pendingNextLevel === 2) {
+      startLevel2();
+    } else {
+      startGame();
+    }
   });
+
+  function startLevel2() {
+    pendingNextLevel = 0;
+    mode = "playing";
+    wave = 2;
+    waveProgress = 0;
+    lastPolarity = 0;
+    bridgeLockedTimer = 0;
+    tutorialStep = 2;
+    shards = [];
+    mines = [];
+    pulses = [];
+    cleavagePlanes = [];
+    particles = [];
+    popups = [];
+    shardTimer = 1.0;
+    mineTimer = 2.6;
+    pulseTimer = 5.5;
+    cleavageTimer = 4.2;
+    resetPlayer();
+    if (prisms.length < 2) {
+      spawnPrism();
+      spawnPrism();
+    }
+    if (polarityBlocks.length < 4) {
+      spawnPolarityBlock(1);
+      spawnPolarityBlock(1);
+      spawnPolarityBlock(-1);
+      spawnPolarityBlock(-1);
+    }
+    titleOverlay.classList.add("hidden");
+    gameoverOverlay.classList.add("hidden");
+    hud.classList.remove("hidden");
+    spinHud.classList.remove("hidden");
+    updateHUD();
+  }
 
   function resetPlayer() {
     player.x = arena.cx;
@@ -542,12 +585,41 @@
     updateHUD();
   }
 
-  function endGame() {
+  function showVictoryScreen(completedLevel) {
     mode = "gameover";
     if (score > bestScore) {
       bestScore = score;
       localStorage.setItem(BEST_KEY, String(bestScore));
     }
+    endSubtitleEl.textContent = `LEVEL ${completedLevel} VICTORY`;
+    endSubtitleEl.className = "subtitle victory";
+    if (completedLevel === 1) {
+      pendingNextLevel = 2;
+      retryBtn.textContent = "NEXT LEVEL";
+    } else {
+      pendingNextLevel = 0;
+      retryBtn.textContent = "PLAY AGAIN";
+    }
+    hudBest.textContent = bestScore.toLocaleString();
+    finalScoreEl.textContent = score.toLocaleString();
+    finalBestEl.textContent = bestScore.toLocaleString();
+    finalWaveEl.textContent = String(completedLevel);
+    finalShattersEl.textContent = String(shatters);
+    hud.classList.add("hidden");
+    spinHud.classList.add("hidden");
+    gameoverOverlay.classList.remove("hidden");
+  }
+
+  function endGame() {
+    mode = "gameover";
+    pendingNextLevel = 0;
+    if (score > bestScore) {
+      bestScore = score;
+      localStorage.setItem(BEST_KEY, String(bestScore));
+    }
+    endSubtitleEl.textContent = `LEVEL ${wave} DEFEAT · CORE SHATTERED`;
+    endSubtitleEl.className = "subtitle accent";
+    retryBtn.textContent = "RETRY LEVEL";
     hudBest.textContent = bestScore.toLocaleString();
     finalScoreEl.textContent = score.toLocaleString();
     finalBestEl.textContent = bestScore.toLocaleString();
@@ -821,6 +893,11 @@
     if (waveProgress >= nextWaveReq) {
       waveProgress -= nextWaveReq;
       const completed = wave;
+      if (completed === 2) {
+        rewardLevelComplete(2);
+        showVictoryScreen(2);
+        return;
+      }
       wave += 1;
       rewardLevelComplete(completed);
     }
@@ -1187,9 +1264,8 @@
     } else if (tutorialStep === 2) {
       tutorialDoneTimer -= dt;
       if (tutorialDoneTimer <= 0) {
-        wave = 2;
-        waveProgress = 0;
         rewardLevelComplete(1);
+        showVictoryScreen(1);
       }
     }
 
