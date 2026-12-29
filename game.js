@@ -297,7 +297,7 @@
   // Game State
   let mode = "title"; // "title" | "playing" | "gameover"
   let time = 0;
-  let runTimer = 0;
+  let timeLeft = 90; // countdown timer in seconds
   let score = 0;
   let wave = 1;
   let combo = 1;
@@ -495,6 +495,7 @@
     pendingNextLevel = 0;
     mode = "playing";
     wave = 2;
+    timeLeft = 120;
     waveProgress = 0;
     lastPolarity = 0;
     bridgeLockedTimer = 0;
@@ -541,7 +542,7 @@
 
   function startGame() {
     mode = "playing";
-    runTimer = 0;
+    timeLeft = 90;
     score = 0;
     wave = 1;
     combo = 1;
@@ -610,14 +611,14 @@
     gameoverOverlay.classList.remove("hidden");
   }
 
-  function endGame() {
+  function endGame(reason = "CORE SHATTERED") {
     mode = "gameover";
     pendingNextLevel = 0;
     if (score > bestScore) {
       bestScore = score;
       localStorage.setItem(BEST_KEY, String(bestScore));
     }
-    endSubtitleEl.textContent = `LEVEL ${wave} DEFEAT · CORE SHATTERED`;
+    endSubtitleEl.textContent = `LEVEL ${wave} DEFEAT · ${reason}`;
     endSubtitleEl.className = "subtitle accent";
     retryBtn.textContent = "RETRY LEVEL";
     hudBest.textContent = bestScore.toLocaleString();
@@ -631,9 +632,11 @@
   }
 
   function updateTelemetryHUD() {
-    const mins = Math.floor(runTimer / 60);
-    const secs = Math.floor(runTimer % 60);
+    const mins = Math.floor(timeLeft / 60);
+    const secs = Math.floor(timeLeft % 60);
     hudTimer.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    hudTimer.classList.toggle("status-danger", timeLeft <= 10);
+    hudTimer.classList.toggle("status-warn", timeLeft > 10 && timeLeft <= 30);
 
     let stability = 100;
     if (bridgeLockedTimer <= 0 && tiltingPlatforms.length > 0) {
@@ -1142,8 +1145,13 @@
       return;
     }
 
-    runTimer += dt;
+    timeLeft = Math.max(0, timeLeft - dt);
     updateTelemetryHUD();
+    if (timeLeft <= 0) {
+      audio.hurt();
+      endGame("TIME UP");
+      return;
+    }
 
     // Combo decay
     if (comboTimer > 0) {
