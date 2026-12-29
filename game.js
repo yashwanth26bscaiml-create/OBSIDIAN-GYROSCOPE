@@ -104,6 +104,7 @@
   let obsidianRocks = [];
   let crystalClusters = [];
   let tiltingPlatforms = [];
+  let satelliteNodes = [];
 
   function buildQuarryGeometry() {
     const cx = width * 0.5;
@@ -253,6 +254,12 @@
         phase: i * 1.57,
       });
     }
+
+    // Satellite gyroscope nodes introduced in Level 2+
+    satelliteNodes = [
+      { orbitDist: radius * 0.52, angle: 0, speed: 0.42, r: 24, spin: 0, color: "#a5b4fc" },
+      { orbitDist: radius * 0.52, angle: Math.PI, speed: 0.42, r: 24, spin: 1.5, color: "#ff9f2b" },
+    ];
   }
 
   function applyQuarryForce(fx, fy, strength = 1) {
@@ -908,6 +915,12 @@
           }
         }
 
+        // Unstable platform tremors starting in Level 2
+        if (wave >= 2) {
+          targetTilt += Math.sin(time * 3.8 + pl.phase * 2.1) * 0.085;
+          pl.shake = Math.max(pl.shake, Math.abs(Math.sin(time * 2.7 + pl.phase)) * 2.4);
+        }
+
         // Spring-damper physics back toward targetTilt
         const spring = 26;
         const damping = 4.6;
@@ -1034,11 +1047,17 @@
         pulseTimer = Math.max(4.4, 8.2 - wave * 0.35);
       }
 
-      // Shattering obsidian cleavage planes
+      // Shattering obsidian cleavage planes (more frequent glass hazards in Level 2+)
       cleavageTimer -= dt;
       if (cleavageTimer <= 0) {
         spawnCleavagePlane();
-        cleavageTimer = Math.max(3.6, 6.8 - wave * 0.3);
+        cleavageTimer = Math.max(3.0, 5.4 - wave * 0.35);
+      }
+
+      // Orbiting satellite gyroscope nodes (Level 2+)
+      for (const node of satelliteNodes) {
+        node.angle += node.speed * (1 + (wave - 2) * 0.12) * dt;
+        node.spin += dt * 3.2;
       }
     } else if (tutorialStep === 2) {
       tutorialDoneTimer -= dt;
@@ -2107,6 +2126,64 @@
     ctx.restore();
   }
 
+  function drawSatelliteNodes() {
+    if (wave < 2) return;
+    for (const node of satelliteNodes) {
+      const nx = arena.cx + Math.cos(node.angle) * node.orbitDist;
+      const ny = arena.cy + Math.sin(node.angle) * node.orbitDist;
+
+      // Energy tether connecting satellite node to the central gyroscope
+      ctx.save();
+      ctx.strokeStyle = node.color;
+      ctx.globalAlpha = 0.22 + 0.12 * Math.sin(time * 5 + node.spin);
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 8]);
+      ctx.beginPath();
+      ctx.moveTo(arena.cx, arena.cy);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Dual counter-rotating mini gimbal rings
+      ctx.save();
+      ctx.translate(nx, ny);
+      ctx.rotate(node.spin);
+      ctx.scale(1, 0.55 + 0.25 * Math.sin(node.spin * 0.7));
+      ctx.beginPath();
+      ctx.arc(0, 0, node.r, 0, Math.PI * 2);
+      ctx.strokeStyle = node.color;
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = node.color;
+      ctx.shadowBlur = 12;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(nx, ny);
+      ctx.rotate(-node.spin * 1.4);
+      ctx.scale(0.55, 1);
+      ctx.beginPath();
+      ctx.arc(0, 0, node.r * 0.72, 0, Math.PI * 2);
+      ctx.strokeStyle = "#e0f7ff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+
+      // Core node crystal
+      ctx.save();
+      ctx.translate(nx, ny);
+      ctx.fillStyle = "#0e1320";
+      ctx.strokeStyle = node.color;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -2116,6 +2193,7 @@
     drawQuarry();
     drawCleavagePlanes();
     drawCentralGyroscope();
+    drawSatelliteNodes();
     drawTiltingPlatforms();
     drawEmbers();
     drawPulses();
