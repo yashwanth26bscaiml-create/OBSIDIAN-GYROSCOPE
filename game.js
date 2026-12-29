@@ -793,6 +793,22 @@
     popups.push({ x, y, text, color, life: 0.75, maxLife: 0.75 });
   }
 
+  function rewardLevelComplete(completedLevel) {
+    const bonus = 250 * completedLevel;
+    score += bonus;
+    player.spin = player.maxSpin;
+    if (player.shields < 3) {
+      player.shields += 1;
+      addPopup(player.x, player.y - 26, "+1 SHIELD", "#6ee7f8");
+    }
+    audio.waveUp();
+    spawnRing(arena.cx, arena.cy, "#ffd166", 24, arena.radius * 0.95, 0.55);
+    spawnRing(arena.cx, arena.cy, "#6ee7f8", 12, arena.radius * 0.72, 0.45);
+    spawnGlassShatter(arena.cx, arena.cy, "#ffd166", 18);
+    addPopup(arena.cx, arena.cy - 44, `LEVEL ${completedLevel} COMPLETE +${bonus}`, "#ffd166");
+    updateHUD();
+  }
+
   function addScore(base, x, y, color) {
     const gained = base * combo;
     score += gained;
@@ -804,10 +820,9 @@
     const nextWaveReq = wave * 420;
     if (waveProgress >= nextWaveReq) {
       waveProgress -= nextWaveReq;
+      const completed = wave;
       wave += 1;
-      audio.waveUp();
-      spawnRing(arena.cx, arena.cy, "#ff5d1f", 24, arena.radius, 0.55);
-      addPopup(arena.cx, arena.cy - 44, `WAVE ${wave}`, "#ff8a3d");
+      rewardLevelComplete(completed);
     }
     updateHUD();
   }
@@ -1174,10 +1189,7 @@
       if (tutorialDoneTimer <= 0) {
         wave = 2;
         waveProgress = 0;
-        audio.waveUp();
-        spawnRing(arena.cx, arena.cy, "#ff5d1f", 24, arena.radius, 0.55);
-        addPopup(arena.cx, arena.cy - 44, "WAVE 2", "#ff8a3d");
-        updateHUD();
+        rewardLevelComplete(1);
       }
     }
 
@@ -1279,10 +1291,17 @@
             pl.glow = 1;
             pl.shake = 6.5;
           }
+          // Reward successful bridge creation
+          player.spin = player.maxSpin;
+          if (player.shields < 3) {
+            player.shields += 1;
+            addPopup(player.x, player.y - 26, "+1 SHIELD", "#6ee7f8");
+          }
           audio.waveUp();
           spawnRing(arena.cx, arena.cy, "#6ee7f8", 22, arena.radius * 0.82, 0.55);
+          spawnGlassShatter(arena.cx, arena.cy, "#6ee7f8", 16);
           addPopup(arena.cx, arena.cy - 28, "BRIDGE LOCKED", "#6ee7f8");
-          addScore(150, arena.cx, arena.cy + 6, "#ffb72b");
+          addScore(200, arena.cx, arena.cy + 6, "#ffb72b");
           if (wave === 1 && tutorialStep === 1) {
             tutorialStep = 2;
             tutorialDoneTimer = 2.0;
