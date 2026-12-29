@@ -324,12 +324,94 @@
     keys.delete(e.code);
   });
 
-  canvas.addEventListener("pointerdown", () => {
+  // Central Vitric-Edge Gyroscope ring state (mouse-selectable & rotatable)
+  const gyroRings = [
+    { scale: 0.96, angle: 0, baseSpeed: 0.35, tiltSpeed: 0.42, tiltOffset: 0, userVel: 0, width: 4.5, edge: "#6ee7f8", glow: "rgba(110, 231, 248, 0.5)", pins: 4 },
+    { scale: 0.78, angle: 0.8, baseSpeed: -0.58, tiltSpeed: 0.53, tiltOffset: 0.4, userVel: 0, width: 4, edge: "#ffb72b", glow: "rgba(255, 183, 43, 0.55)", pins: 4 },
+    { scale: 0.58, angle: 1.7, baseSpeed: 0.92, tiltSpeed: 0.77, tiltOffset: 1.1, userVel: 0, width: 3.5, edge: "#a5b4fc", glow: "rgba(165, 180, 252, 0.48)", pins: 2 },
+    { scale: 0.38, angle: 0, baseSpeed: -1.45, tiltSpeed: 1.15, tiltOffset: 0, userVel: 0, width: 3, edge: "#ff7a33", glow: "rgba(255, 93, 31, 0.6)", pins: 2 },
+  ];
+  let hoveredRing = -1;
+  let selectedRing = -1;
+  let dragRing = -1;
+  let lastPointerAngle = 0;
+
+  function findGyroRingAt(px, py) {
+    const baseR = Math.min(arena.radius * 0.25, 84);
+    const dist = Math.hypot(px - arena.cx, py - arena.cy);
+    let bestIdx = -1;
+    let bestDiff = 13; // hit tolerance in px
+    for (let i = 0; i < gyroRings.length; i++) {
+      const r = baseR * gyroRings[i].scale;
+      const diff = Math.abs(dist - r);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function updateCursor() {
+    if (dragRing >= 0) canvas.style.cursor = "grabbing";
+    else if (hoveredRing >= 0) canvas.style.cursor = "grab";
+    else canvas.style.cursor = "crosshair";
+  }
+
+  canvas.addEventListener("pointermove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+
+    if (dragRing >= 0) {
+      const angle = Math.atan2(py - arena.cy, px - arena.cx);
+      let delta = angle - lastPointerAngle;
+      if (delta > Math.PI) delta -= Math.PI * 2;
+      if (delta < -Math.PI) delta += Math.PI * 2;
+      gyroRings[dragRing].angle += delta;
+      gyroRings[dragRing].userVel = delta * 36;
+      lastPointerAngle = angle;
+      return;
+    }
+
+    hoveredRing = findGyroRingAt(px, py);
+    updateCursor();
+  });
+
+  canvas.addEventListener("pointerdown", (e) => {
     audio.ensure();
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const hitIdx = findGyroRingAt(px, py);
+
+    if (hitIdx >= 0) {
+      dragRing = hitIdx;
+      selectedRing = hitIdx;
+      lastPointerAngle = Math.atan2(py - arena.cy, px - arena.cx);
+      canvas.setPointerCapture?.(e.pointerId);
+      audio.tone(360 + hitIdx * 80, 0.08, "sine", 0.06, 480 + hitIdx * 90);
+      updateCursor();
+      return;
+    }
+
+    selectedRing = -1;
     if (mode === "playing") {
       triggerDash();
     }
   });
+
+  function releaseRingDrag(e) {
+    if (dragRing >= 0) {
+      dragRing = -1;
+      if (e && e.pointerId !== undefined) {
+        canvas.releasePointerCapture?.(e.pointerId);
+      }
+      updateCursor();
+    }
+  }
+  canvas.addEventListener("pointerup", releaseRingDrag);
+  canvas.addEventListener("pointercancel", releaseRingDrag);
 
   playBtn.addEventListener("click", () => {
     audio.ensure();
@@ -659,6 +741,17 @@
 
     // Decay camera shake
     shake = Math.max(0, shake - dt * 36);
+
+    // Update central gyroscope ring rotation (combines base spin + manual mouse momentum)
+    const gyroSpeedScale = 1 + (wave - 1) * 0.14;
+    for (let i = 0; i < gyroRings.length; i++) {
+      const rg = gyroRings[i];
+      if (i !== dragRing) {
+        rg.angle += (rg.baseSpeed * gyroSpeedScale + rg.userVel) * dt;
+        rg.userVel *= Math.pow(0.92, dt * 60);
+        if (Math.abs(rg.userVel) < 0.01) rg.userVel = 0;
+      }
+    }
 
     // Title screen idle animation
     if (mode !== "playing") {
@@ -1460,89 +1553,54 @@
     }
 
     // Helper for a 3D-projected vitric-edge gimbal ring
-    const drawVitricRing = (r, rot, tilt, width, edgeColor, coreColor, pins) => {
+    const drawVitricRing = (rg, isActive, isSelected) => {
+      const r = baseR * rg.scale;
+      const tilt = Math.cos(t * rg.tiltSpeed + rg.tiltOffset);
       ctx.save();
-      ctx.rotate(rot);
+      ctx.rotate(rg.angle);
       ctx.scale(1, Math.max(0.22, Math.abs(tilt)));
 
       // Soft outer glass glow
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.strokeStyle = coreColor;
-      ctx.lineWidth = width + 2.6;
-      ctx.globalAlpha = 0.22 * pulseGlow + 0.16;
+      ctx.strokeStyle = rg.glow;
+      ctx.lineWidth = rg.width + (isActive ? 7 : 2.6);
+      ctx.globalAlpha = isActive ? 0.55 : 0.22 * pulseGlow + 0.16;
       ctx.stroke();
 
       // Main vitric body
-      ctx.globalAlpha = 0.85;
-      ctx.strokeStyle = "#161d2e";
-      ctx.lineWidth = width;
+      ctx.globalAlpha = isActive ? 0.98 : 0.85;
+      ctx.strokeStyle = isSelected ? "#263350" : "#161d2e";
+      ctx.lineWidth = rg.width + (isActive ? 1.5 : 0);
       ctx.stroke();
 
       // Razor specular edge
-      ctx.strokeStyle = edgeColor;
-      ctx.lineWidth = 1.5;
-      ctx.shadowColor = edgeColor;
-      ctx.shadowBlur = 10 * pulseGlow;
+      ctx.strokeStyle = isActive ? "#ffffff" : rg.edge;
+      ctx.lineWidth = isActive ? 2.2 : 1.5;
+      ctx.shadowColor = rg.edge;
+      ctx.shadowBlur = isActive ? 20 : 10 * pulseGlow;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
       // Cardinal gimbal pivot pins
-      if (pins) {
-        ctx.fillStyle = edgeColor;
-        for (let p = 0; p < pins; p++) {
-          const pa = (Math.PI * 2 * p) / pins;
+      if (rg.pins) {
+        ctx.fillStyle = isActive ? "#ffffff" : rg.edge;
+        for (let p = 0; p < rg.pins; p++) {
+          const pa = (Math.PI * 2 * p) / rg.pins;
           ctx.beginPath();
-          ctx.arc(Math.cos(pa) * r, Math.sin(pa) * r, 2.4, 0, Math.PI * 2);
+          ctx.arc(Math.cos(pa) * r, Math.sin(pa) * r, isActive ? 3.4 : 2.4, 0, Math.PI * 2);
           ctx.fill();
         }
       }
       ctx.restore();
     };
 
-    // Ring 1: Outer stabilizer gimbal (cyan vitric edge)
-    drawVitricRing(
-      baseR * 0.96,
-      t * 0.35,
-      Math.cos(t * 0.42),
-      4.5,
-      "#6ee7f8",
-      "rgba(110, 231, 248, 0.5)",
-      4
-    );
-
-    // Ring 2: Secondary skewed gimbal (molten amber edge)
-    drawVitricRing(
-      baseR * 0.78,
-      -t * 0.58 + 0.8,
-      Math.sin(t * 0.53 + 0.4),
-      4,
-      "#ffb72b",
-      "rgba(255, 183, 43, 0.55)",
-      4
-    );
-
-    // Ring 3: Tertiary fast counter-rotating gimbal (violet/ice edge)
-    drawVitricRing(
-      baseR * 0.58,
-      t * 0.92 + 1.7,
-      Math.cos(t * 0.77 + 1.1),
-      3.5,
-      "#a5b4fc",
-      "rgba(165, 180, 252, 0.48)",
-      2
-    );
-
-    // Ring 4: Tight inner containment ring (molten orange edge)
-    drawVitricRing(
-      baseR * 0.38,
-      -t * 1.45,
-      Math.sin(t * 1.15),
-      3,
-      "#ff7a33",
-      "rgba(255, 93, 31, 0.6)",
-      2
-    );
+    // Draw all 4 central vitric-edge gimbal rings (mouse hover/selection highlighted)
+    for (let i = 0; i < gyroRings.length; i++) {
+      const isSelected = i === selectedRing || i === dragRing;
+      const isActive = isSelected || i === hoveredRing;
+      drawVitricRing(gyroRings[i], isActive, isSelected);
+    }
 
     // Central faceted obsidian glass core
     const coreR = baseR * 0.2;
