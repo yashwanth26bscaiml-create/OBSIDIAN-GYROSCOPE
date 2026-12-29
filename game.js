@@ -319,6 +319,7 @@
 
   // Entities
   let prisms = [];
+  let polarityBlocks = [];
   let shards = [];
   let mines = [];
   let pulses = [];
@@ -479,6 +480,7 @@
     waveProgress = 0;
 
     prisms = [];
+    polarityBlocks = [];
     shards = [];
     mines = [];
     pulses = [];
@@ -492,6 +494,10 @@
     resetPlayer();
     spawnPrism();
     spawnPrism();
+    spawnPolarityBlock(1);
+    spawnPolarityBlock(1);
+    spawnPolarityBlock(-1);
+    spawnPolarityBlock(-1);
 
     titleOverlay.classList.add("hidden");
     gameoverOverlay.classList.add("hidden");
@@ -588,6 +594,19 @@
   }
 
   // Spawners
+  function spawnPolarityBlock(polarity = Math.random() < 0.5 ? 1 : -1) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = arena.radius * (0.32 + Math.random() * 0.44);
+    polarityBlocks.push({
+      x: arena.cx + Math.cos(angle) * dist,
+      y: arena.cy + Math.sin(angle) * dist,
+      size: 24,
+      polarity, // +1 positive, -1 negative
+      phase: Math.random() * Math.PI * 2,
+      rot: (Math.random() - 0.5) * 0.25,
+    });
+  }
+
   function spawnPrism() {
     const angle = Math.random() * Math.PI * 2;
     const dist = arena.radius * (0.2 + Math.random() * 0.56);
@@ -973,6 +992,47 @@
         spawnRing(p.x, p.y, p.color, 8, 42, 0.25);
         addScore(50, p.x, p.y - 10, p.color);
         spawnPrism();
+      }
+    }
+
+    // Positive (+) and Negative (-) polarity blocks
+    for (let i = polarityBlocks.length - 1; i >= 0; i--) {
+      const b = polarityBlocks[i];
+      b.phase += dt * 2.6;
+      const dist = Math.hypot(player.x - b.x, player.y - b.y);
+      if (dist < player.radius + b.size * 0.55) {
+        polarityBlocks.splice(i, 1);
+        const isPos = b.polarity > 0;
+        const color = isPos ? "#38bdf8" : "#f43f5e";
+        player.interactTimer = 0.34;
+        player.interactColor = color;
+
+        if (isPos) {
+          player.spin = Math.min(player.maxSpin, player.spin + 28);
+          for (const rg of gyroRings) rg.userVel += 0.9;
+          applyQuarryForce(b.x, b.y, 0.85);
+          audio.pickup(combo + 2);
+          spawnGlassShatter(b.x, b.y, color, 12);
+          spawnRing(b.x, b.y, color, 10, 48, 0.28);
+          addScore(75, b.x, b.y - 12, color);
+        } else {
+          for (const rg of gyroRings) rg.userVel -= 1.4;
+          applyQuarryForce(b.x, b.y, -1.35);
+          spawnGlassShatter(b.x, b.y, color, 14);
+          spawnRing(b.x, b.y, color, 10, 56, 0.3);
+          if (player.dashTime > 0) {
+            shatters += 1;
+            audio.shatter();
+            addScore(120, b.x, b.y - 12, "#fb7185");
+          } else {
+            audio.tone(170, 0.16, "sawtooth", 0.08, 95);
+            const pushA = Math.atan2(player.y - b.y, player.x - b.x);
+            player.vx += Math.cos(pushA) * 210;
+            player.vy += Math.sin(pushA) * 210;
+            addPopup(b.x, b.y - 12, "- CHARGE", color);
+          }
+        }
+        spawnPolarityBlock(b.polarity);
       }
     }
 
@@ -1759,6 +1819,49 @@
     }
   }
 
+  function drawPolarityBlocks() {
+    for (const b of polarityBlocks) {
+      const isPos = b.polarity > 0;
+      const color = isPos ? "#38bdf8" : "#f43f5e";
+      const glow = isPos ? "rgba(56, 189, 248, 0.65)" : "rgba(244, 63, 94, 0.65)";
+      const bob = Math.sin(b.phase) * 2.5;
+      const half = b.size * 0.5;
+
+      ctx.save();
+      ctx.translate(b.x, b.y + bob);
+      ctx.rotate(b.rot + Math.sin(b.phase * 0.7) * 0.08);
+
+      // Soft outer polarity glow
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = 14;
+
+      // Dark obsidian block body
+      ctx.beginPath();
+      ctx.roundRect(-half, -half, b.size, b.size, 5);
+      ctx.fillStyle = isPos ? "#0e1a2b" : "#261018";
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Inner crisp + / - glyph
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-6, 0);
+      ctx.lineTo(6, 0);
+      if (isPos) {
+        ctx.moveTo(0, -6);
+        ctx.lineTo(0, 6);
+      }
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -1771,6 +1874,7 @@
     drawEmbers();
     drawPulses();
     drawPrisms();
+    drawPolarityBlocks();
     drawMines();
     drawShards();
     drawGyroscope();
