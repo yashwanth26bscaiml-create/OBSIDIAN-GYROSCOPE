@@ -800,6 +800,61 @@
     }
   }
 
+  // Accurate oriented bounding box (OBB) collision between a circle entity and a tilted platform
+  function resolveCirclePlatformCollision(entity, pl) {
+    const px = pl.x;
+    const py = pl.y + pl.lift;
+    const cos = Math.cos(-pl.tilt);
+    const sin = Math.sin(-pl.tilt);
+    const dx = entity.x - px;
+    const dy = entity.y - py;
+
+    // Transform circle center into platform local space
+    const lx = dx * cos - dy * sin;
+    const ly = dx * sin + dy * cos;
+
+    const hw = pl.w * 0.5;
+    const hh = pl.h * 0.5;
+    const closestX = Math.max(-hw, Math.min(hw, lx));
+    const closestY = Math.max(-hh, Math.min(hh, ly));
+
+    const diffX = lx - closestX;
+    const diffY = ly - closestY;
+    const distSq = diffX * diffX + diffY * diffY;
+    const r = entity.radius;
+
+    if (distSq < r * r) {
+      let lnx = 0;
+      let lny = -1;
+      let overlap = r;
+      if (distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        lnx = diffX / dist;
+        lny = diffY / dist;
+        overlap = r - dist;
+      }
+
+      // Rotate normal back into world space
+      const wCos = Math.cos(pl.tilt);
+      const wSin = Math.sin(pl.tilt);
+      const nx = lnx * wCos - lny * wSin;
+      const ny = lnx * wSin + lny * wCos;
+
+      // Positional separation
+      entity.x += nx * overlap;
+      entity.y += ny * overlap;
+
+      // Slide / subtle bounce along contact normal
+      const vDotN = entity.vx * nx + entity.vy * ny;
+      if (vDotN < 0) {
+        entity.vx -= 1.2 * vDotN * nx;
+        entity.vy -= 1.2 * vDotN * ny;
+      }
+      return true;
+    }
+    return false;
+  }
+
   // Clamp player inside octagon arena (approximated smoothly by inscribed circle with rim bounce)
   function constrainToQuarry(entity, bounce = 0.45) {
     const dx = entity.x - arena.cx;
@@ -992,6 +1047,11 @@
     player.x += player.vx * dt;
     player.y += player.vy * dt;
     constrainToQuarry(player, 0.5);
+    for (const pl of tiltingPlatforms) {
+      if (resolveCirclePlatformCollision(player, pl)) {
+        pl.glow = Math.min(1, pl.glow + 0.18);
+      }
+    }
 
     player.invuln = Math.max(0, player.invuln - dt);
     player.dashTime = Math.max(0, player.dashTime - dt);
