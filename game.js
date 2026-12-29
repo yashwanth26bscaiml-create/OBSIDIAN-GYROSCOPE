@@ -742,13 +742,30 @@
     // Decay camera shake
     shake = Math.max(0, shake - dt * 36);
 
-    // Update central gyroscope ring rotation (combines base spin + manual mouse momentum)
+    // Update central gyroscope ring rotation with gradual neighbor coupling
     const gyroSpeedScale = 1 + (wave - 1) * 0.14;
+    const couplingStrength = 1.6; // gradual angular torque transfer rate
+    const velDeltas = new Array(gyroRings.length).fill(0);
+    for (let i = 0; i < gyroRings.length; i++) {
+      const srcVel = gyroRings[i].userVel;
+      if (Math.abs(srcVel) > 0.02) {
+        // Counter-couple adjacent rings smoothly (gear/gimbal cascade)
+        const targetVel = -srcVel * 0.52;
+        if (i - 1 >= 0 && i - 1 !== dragRing) {
+          velDeltas[i - 1] += (targetVel - gyroRings[i - 1].userVel) * couplingStrength * dt;
+        }
+        if (i + 1 < gyroRings.length && i + 1 !== dragRing) {
+          velDeltas[i + 1] += (targetVel - gyroRings[i + 1].userVel) * couplingStrength * dt;
+        }
+      }
+    }
+
     for (let i = 0; i < gyroRings.length; i++) {
       const rg = gyroRings[i];
       if (i !== dragRing) {
+        rg.userVel += velDeltas[i];
         rg.angle += (rg.baseSpeed * gyroSpeedScale + rg.userVel) * dt;
-        rg.userVel *= Math.pow(0.92, dt * 60);
+        rg.userVel *= Math.pow(0.93, dt * 60);
         if (Math.abs(rg.userVel) < 0.01) rg.userVel = 0;
       }
     }
