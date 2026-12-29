@@ -9,6 +9,9 @@
   const spinHud = document.getElementById("spin-hud");
   const hudScore = document.getElementById("hud-score");
   const hudWave = document.getElementById("hud-wave");
+  const hudTimer = document.getElementById("hud-timer");
+  const hudStability = document.getElementById("hud-stability");
+  const hudGyro = document.getElementById("hud-gyro");
   const hudBest = document.getElementById("hud-best");
   const comboBadge = document.getElementById("combo-badge");
   const spinFill = document.getElementById("spin-fill");
@@ -293,6 +296,7 @@
   // Game State
   let mode = "title"; // "title" | "playing" | "gameover"
   let time = 0;
+  let runTimer = 0;
   let score = 0;
   let wave = 1;
   let combo = 1;
@@ -494,6 +498,7 @@
 
   function startGame() {
     mode = "playing";
+    runTimer = 0;
     score = 0;
     wave = 1;
     combo = 1;
@@ -551,6 +556,38 @@
     hud.classList.add("hidden");
     spinHud.classList.add("hidden");
     gameoverOverlay.classList.remove("hidden");
+  }
+
+  function updateTelemetryHUD() {
+    const mins = Math.floor(runTimer / 60);
+    const secs = Math.floor(runTimer % 60);
+    hudTimer.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
+    let stability = 100;
+    if (bridgeLockedTimer <= 0 && tiltingPlatforms.length > 0) {
+      let avgTilt = 0;
+      for (const pl of tiltingPlatforms) avgTilt += Math.abs(pl.tilt);
+      avgTilt /= tiltingPlatforms.length;
+      stability = Math.round(Math.max(0, Math.min(100, (1 - avgTilt / 0.42) * 100)));
+    }
+    hudStability.textContent = `${stability}%`;
+    hudStability.classList.toggle("status-ok", stability >= 75);
+    hudStability.classList.toggle("status-warn", stability >= 45 && stability < 75);
+    hudStability.classList.toggle("status-danger", stability < 45);
+
+    if (bridgeLockedTimer > 0) {
+      hudGyro.textContent = `LOCKED ${Math.ceil(bridgeLockedTimer)}S`;
+      hudGyro.style.color = "#6ee7f8";
+    } else if (dragRing >= 0) {
+      hudGyro.textContent = `RING ${dragRing + 1} DRAG`;
+      hudGyro.style.color = "#ffb72b";
+    } else if (gyroRings.some((r) => Math.abs(r.userVel) > 0.25)) {
+      hudGyro.textContent = "COUPLED";
+      hudGyro.style.color = "#ffd166";
+    } else {
+      hudGyro.textContent = wave >= 2 ? "MULTI-NODE" : "TUTORIAL";
+      hudGyro.style.color = "#a5b4fc";
+    }
   }
 
   function updateHUD() {
@@ -1012,6 +1049,9 @@
       hitstop -= dt;
       return;
     }
+
+    runTimer += dt;
+    updateTelemetryHUD();
 
     // Combo decay
     if (comboTimer > 0) {

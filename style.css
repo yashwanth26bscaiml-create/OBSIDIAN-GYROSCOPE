@@ -85,11 +85,29 @@ html, body {
 }
 
 .value {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+}
+
+.value.status-ok {
+  color: var(--cyan-glass);
+}
+
+.value.status-warn {
+  color: var(--amber);
+}
+
+.value.status-danger {
+  color: var(--magma);
+}
+
+.value.status-gyro {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: #a5b4fc;
 }
 
 .combo-badge {
