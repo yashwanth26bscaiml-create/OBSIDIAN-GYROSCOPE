@@ -1,0 +1,1174 @@
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("game-canvas");
+  const ctx = canvas.getContext("2d");
+
+  // UI elements
+  const hud = document.getElementById("hud");
+  const spinHud = document.getElementById("spin-hud");
+  const hudScore = document.getElementById("hud-score");
+  const hudWave = document.getElementById("hud-wave");
+  const hudBest = document.getElementById("hud-best");
+  const comboBadge = document.getElementById("combo-badge");
+  const spinFill = document.getElementById("spin-fill");
+  const shieldPips = document.getElementById("shield-pips");
+  const muteBtn = document.getElementById("mute-btn");
+  const iconSoundOn = document.getElementById("icon-sound-on");
+  const iconSoundOff = document.getElementById("icon-sound-off");
+
+  const titleOverlay = document.getElementById("title-overlay");
+  const gameoverOverlay = document.getElementById("gameover-overlay");
+  const playBtn = document.getElementById("play-btn");
+  const retryBtn = document.getElementById("retry-btn");
+  const finalScoreEl = document.getElementById("final-score");
+  const finalBestEl = document.getElementById("final-best");
+  const finalWaveEl = document.getElementById("final-wave");
+  const finalShattersEl = document.getElementById("final-shatters");
+
+  // Persistent best score
+  const BEST_KEY = "obsidian_gyroscope_best_v1";
+  let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
+  hudBest.textContent = bestScore.toLocaleString();
+
+  // Procedural Web Audio Synthesizer
+  const audio = {
+    ctx: null,
+    muted: false,
+    ensure() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    },
+    tone(freq, dur, type = "triangle", gainVal = 0.12, endFreq = null) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+      }
+      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    },
+    pickup(combo) {
+      const pitch = 520 + Math.min(combo, 12) * 48;
+      this.tone(pitch, 0.18, "sine", 0.14, pitch * 1.35);
+      this.tone(pitch * 1.5, 0.14, "triangle", 0.06, pitch * 2);
+    },
+    dash() {
+      this.tone(240, 0.22, "sawtooth", 0.09, 620);
+      this.tone(110, 0.25, "sine", 0.14, 55);
+    },
+    shatter() {
+      this.tone(920, 0.12, "triangle", 0.12, 220);
+      this.tone(1420, 0.09, "sine", 0.08, 420);
+      this.tone(140, 0.18, "square", 0.06, 48);
+    },
+    hurt() {
+      this.tone(180, 0.36, "sawtooth", 0.18, 42);
+      this.tone(95, 0.42, "triangle", 0.2, 28);
+    },
+    waveUp() {
+      this.tone(330, 0.25, "triangle", 0.08, 440);
+      setTimeout(() => this.tone(495, 0.32, "sine", 0.09, 660), 90);
+    },
+  };
+
+  function toggleMute() {
+    audio.muted = !audio.muted;
+    iconSoundOn.classList.toggle("hidden", audio.muted);
+    iconSoundOff.classList.toggle("hidden", !audio.muted);
+  }
+  muteBtn.addEventListener("click", toggleMute);
+
+  // Viewport & Arena Geometry
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let arena = { cx: 0, cy: 0, radius: 280, sides: 8 };
+  let basaltCracks = [];
+  let quarryVents = [];
+  let bgEmbers = [];
+
+  function buildQuarryGeometry() {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const radius = Math.max(180, Math.min(width, height) * 0.43);
+    arena = { cx, cy, radius, sides: 8 };
+
+    // 8 rim vents aligned with octagonal vertex angles
+    quarryVents = [];
+    for (let i = 0; i < arena.sides; i++) {
+      const a = (Math.PI * 2 * i) / arena.sides + Math.PI / arena.sides;
+      quarryVents.push({
+        angle: a,
+        x: cx + Math.cos(a) * (radius + 6),
+        y: cy + Math.sin(a) * (radius + 6),
+        glow: 0,
+      });
+    }
+
+    // Procedural magma floor fissures
+    basaltCracks = [];
+    const crackCount = 14;
+    for (let i = 0; i < crackCount; i++) {
+      const pts = [];
+      let a = (Math.PI * 2 * i) / crackCount + (Math.random() - 0.5) * 0.3;
+      let r = radius * (0.14 + Math.random() * 0.16);
+      pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+      const steps = 4 + Math.floor(Math.random() * 3);
+      for (let s = 0; s < steps; s++) {
+        r += (radius * 0.72) / steps;
+        a += (Math.random() - 0.5) * 0.32;
+        pts.push({
+          x: cx + Math.cos(a) * Math.min(r, radius * 0.96),
+          y: cy + Math.sin(a) * Math.min(r, radius * 0.96),
+        });
+      }
+      basaltCracks.push({
+        pts,
+        phase: Math.random() * Math.PI * 2,
+        width: 1 + Math.random() * 1.4,
+      });
+    }
+
+    // Ambient floating quarry embers
+    if (bgEmbers.length === 0) {
+      for (let i = 0; i < 42; i++) {
+        bgEmbers.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: 0.9 + Math.random() * 2.1,
+          vy: -12 - Math.random() * 24,
+          vx: (Math.random() - 0.5) * 14,
+          alpha: 0.2 + Math.random() * 0.55,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    buildQuarryGeometry();
+  }
+
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Game State
+  let mode = "title"; // "title" | "playing" | "gameover"
+  let time = 0;
+  let score = 0;
+  let wave = 1;
+  let combo = 1;
+  let comboTimer = 0;
+  let shatters = 0;
+  let hitstop = 0;
+  let shake = 0;
+  let waveProgress = 0;
+
+  // Player: The Obsidian Gyroscope
+  const player = {
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    radius: 19,
+    shields: 3,
+    invuln: 0,
+    spin: 100,
+    maxSpin: 100,
+    dashTime: 0,
+    spinAngle: 0,
+    tiltX: 0,
+    tiltY: 0,
+    trail: [],
+  };
+
+  // Entities
+  let prisms = [];
+  let shards = [];
+  let mines = [];
+  let pulses = [];
+  let particles = [];
+  let popups = [];
+
+  // Spawn timers
+  let shardTimer = 1.2;
+  let mineTimer = 3.2;
+  let pulseTimer = 7.5;
+
+  // Input state
+  const keys = new Set();
+  window.addEventListener("keydown", (e) => {
+    const code = e.code;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+    if (code === "KeyM") {
+      toggleMute();
+      return;
+    }
+    keys.add(code);
+
+    if (mode === "playing" && (code === "Space" || code === "ShiftLeft" || code === "ShiftRight")) {
+      triggerDash();
+    } else if (mode === "gameover" && (code === "Enter" || code === "Space")) {
+      startGame();
+    } else if (mode === "title" && (code === "Enter" || code === "Space")) {
+      startGame();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    keys.delete(e.code);
+  });
+
+  canvas.addEventListener("pointerdown", () => {
+    audio.ensure();
+    if (mode === "playing") {
+      triggerDash();
+    }
+  });
+
+  playBtn.addEventListener("click", () => {
+    audio.ensure();
+    startGame();
+  });
+
+  retryBtn.addEventListener("click", () => {
+    audio.ensure();
+    startGame();
+  });
+
+  function resetPlayer() {
+    player.x = arena.cx;
+    player.y = arena.cy;
+    player.vx = 0;
+    player.vy = 0;
+    player.shields = 3;
+    player.invuln = 0.8;
+    player.spin = 100;
+    player.dashTime = 0;
+    player.trail = [];
+  }
+
+  function startGame() {
+    mode = "playing";
+    score = 0;
+    wave = 1;
+    combo = 1;
+    comboTimer = 0;
+    shatters = 0;
+    hitstop = 0;
+    shake = 0;
+    waveProgress = 0;
+
+    prisms = [];
+    shards = [];
+    mines = [];
+    pulses = [];
+    particles = [];
+    popups = [];
+
+    shardTimer = 1.1;
+    mineTimer = 3.0;
+    pulseTimer = 8.0;
+
+    resetPlayer();
+    spawnPrism();
+    spawnPrism();
+
+    titleOverlay.classList.add("hidden");
+    gameoverOverlay.classList.add("hidden");
+    hud.classList.remove("hidden");
+    spinHud.classList.remove("hidden");
+    updateHUD();
+  }
+
+  function endGame() {
+    mode = "gameover";
+    if (score > bestScore) {
+      bestScore = score;
+      localStorage.setItem(BEST_KEY, String(bestScore));
+    }
+    hudBest.textContent = bestScore.toLocaleString();
+    finalScoreEl.textContent = score.toLocaleString();
+    finalBestEl.textContent = bestScore.toLocaleString();
+    finalWaveEl.textContent = String(wave);
+    finalShattersEl.textContent = String(shatters);
+    hud.classList.add("hidden");
+    spinHud.classList.add("hidden");
+    gameoverOverlay.classList.remove("hidden");
+  }
+
+  function updateHUD() {
+    hudScore.textContent = score.toLocaleString();
+    hudWave.textContent = String(wave);
+    if (combo > 1) {
+      comboBadge.textContent = `x${combo}`;
+      comboBadge.classList.remove("hidden");
+    } else {
+      comboBadge.classList.add("hidden");
+    }
+    const pips = shieldPips.children;
+    for (let i = 0; i < pips.length; i++) {
+      pips[i].classList.toggle("active", i < player.shields);
+    }
+    spinFill.style.width = `${Math.max(0, Math.min(100, (player.spin / player.maxSpin) * 100))}%`;
+  }
+
+  function triggerDash() {
+    if (player.dashTime > 0 || player.spin < 32) return;
+    player.spin -= 32;
+    player.dashTime = 0.28;
+    player.invuln = Math.max(player.invuln, 0.32);
+
+    // Determine dash direction from input or current velocity
+    let dx = 0;
+    let dy = 0;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) dy -= 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) dy += 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) dx -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) dx += 1;
+    const len = Math.hypot(dx, dy);
+    if (len > 0) {
+      dx /= len;
+      dy /= len;
+    } else {
+      const vLen = Math.hypot(player.vx, player.vy);
+      if (vLen > 10) {
+        dx = player.vx / vLen;
+        dy = player.vy / vLen;
+      } else {
+        dx = Math.cos(player.spinAngle);
+        dy = Math.sin(player.spinAngle);
+      }
+    }
+
+    player.vx = dx * 690;
+    player.vy = dy * 690;
+    shake = Math.max(shake, 5);
+    audio.dash();
+    spawnRing(player.x, player.y, "#ffb72b", 18, 68, 0.26);
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 80 + Math.random() * 190;
+      particles.push({
+        x: player.x,
+        y: player.y,
+        vx: Math.cos(a) * spd - dx * 90,
+        vy: Math.sin(a) * spd - dy * 90,
+        size: 3 + Math.random() * 4,
+        rot: Math.random() * Math.PI,
+        vRot: (Math.random() - 0.5) * 10,
+        life: 0.32 + Math.random() * 0.2,
+        maxLife: 0.52,
+        color: i % 2 === 0 ? "#ffb72b" : "#ff5d1f",
+        kind: "shard",
+      });
+    }
+  }
+
+  // Spawners
+  function spawnPrism() {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = arena.radius * (0.2 + Math.random() * 0.56);
+    prisms.push({
+      x: arena.cx + Math.cos(angle) * dist,
+      y: arena.cy + Math.sin(angle) * dist,
+      r: 11,
+      phase: Math.random() * Math.PI * 2,
+      color: Math.random() < 0.72 ? "#6ee7f8" : "#ffb72b",
+    });
+  }
+
+  function spawnShard() {
+    const vent = quarryVents[Math.floor(Math.random() * quarryVents.length)];
+    vent.glow = 1.0;
+
+    // Aim near player with slight lead/randomness
+    const spread = (Math.random() - 0.5) * 0.26;
+    const targetX = player.x + (Math.random() - 0.5) * 40;
+    const targetY = player.y + (Math.random() - 0.5) * 40;
+    const angle = Math.atan2(targetY - vent.y, targetX - vent.x) + spread;
+    const speed = 260 + wave * 28 + Math.random() * 60;
+
+    shards.push({
+      x: vent.x,
+      y: vent.y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      angle,
+      len: 30,
+      width: 10,
+      telegraph: 0.62,
+      maxTelegraph: 0.62,
+      life: 0,
+    });
+  }
+
+  function spawnMine() {
+    const vent = quarryVents[Math.floor(Math.random() * quarryVents.length)];
+    vent.glow = 0.85;
+    mines.push({
+      x: vent.x * 0.92 + arena.cx * 0.08,
+      y: vent.y * 0.92 + arena.cy * 0.08,
+      vx: 0,
+      vy: 0,
+      r: 16,
+      pulse: Math.random() * Math.PI * 2,
+      speed: 62 + Math.min(wave * 7, 72),
+    });
+  }
+
+  function spawnPulse() {
+    pulses.push({
+      x: arena.cx,
+      y: arena.cy,
+      r: 18,
+      maxR: arena.radius * 0.98,
+      speed: 140 + wave * 12,
+      hit: false,
+    });
+  }
+
+  function spawnRing(x, y, color, startR, endR, duration) {
+    particles.push({
+      x,
+      y,
+      r: startR,
+      endR,
+      life: duration,
+      maxLife: duration,
+      color,
+      kind: "ring",
+    });
+  }
+
+  function spawnGlassShatter(x, y, color, count = 14) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = 90 + Math.random() * 240;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 3 + Math.random() * 6,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 14,
+        life: 0.35 + Math.random() * 0.35,
+        maxLife: 0.7,
+        color,
+        kind: "shard",
+      });
+    }
+  }
+
+  function addPopup(x, y, text, color = "#ffb72b") {
+    popups.push({ x, y, text, color, life: 0.75, maxLife: 0.75 });
+  }
+
+  function addScore(base, x, y, color) {
+    const gained = base * combo;
+    score += gained;
+    addPopup(x, y, `+${gained}`, color);
+    combo = Math.min(combo + 1, 12);
+    comboTimer = 3.2;
+    waveProgress += gained;
+
+    const nextWaveReq = wave * 420;
+    if (waveProgress >= nextWaveReq) {
+      waveProgress -= nextWaveReq;
+      wave += 1;
+      audio.waveUp();
+      spawnRing(arena.cx, arena.cy, "#ff5d1f", 24, arena.radius, 0.55);
+      addPopup(arena.cx, arena.cy - 44, `WAVE ${wave}`, "#ff8a3d");
+    }
+    updateHUD();
+  }
+
+  function damagePlayer(sourceX, sourceY) {
+    if (player.invuln > 0) return;
+    player.shields -= 1;
+    player.invuln = 1.45;
+    combo = 1;
+    comboTimer = 0;
+    hitstop = 0.08;
+    shake = 14;
+    audio.hurt();
+
+    const angle = Math.atan2(player.y - sourceY, player.x - sourceX);
+    player.vx = Math.cos(angle) * 320;
+    player.vy = Math.sin(angle) * 320;
+
+    spawnGlassShatter(player.x, player.y, "#6ee7f8", 18);
+    spawnRing(player.x, player.y, "#ff5d1f", 16, 95, 0.35);
+    updateHUD();
+
+    if (player.shields <= 0) {
+      spawnGlassShatter(player.x, player.y, "#ffb72b", 28);
+      endGame();
+    }
+  }
+
+  // Clamp player inside octagon arena (approximated smoothly by inscribed circle with rim bounce)
+  function constrainToQuarry(entity, bounce = 0.45) {
+    const dx = entity.x - arena.cx;
+    const dy = entity.y - arena.cy;
+    const dist = Math.hypot(dx, dy);
+    const maxDist = arena.radius * 0.92 - entity.radius;
+    if (dist > maxDist && dist > 0.001) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      entity.x = arena.cx + nx * maxDist;
+      entity.y = arena.cy + ny * maxDist;
+      const dot = entity.vx * nx + entity.vy * ny;
+      if (dot > 0) {
+        entity.vx -= (1 + bounce) * dot * nx;
+        entity.vy -= (1 + bounce) * dot * ny;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Update loop
+  function update(dt) {
+    time += dt;
+
+    // Ambient embers always drift
+    for (const e of bgEmbers) {
+      e.x += e.vx * dt + Math.sin(time + e.phase) * 8 * dt;
+      e.y += e.vy * dt;
+      if (e.y < -12) {
+        e.y = height + 12;
+        e.x = Math.random() * width;
+      }
+      if (e.x < -12) e.x = width + 12;
+      if (e.x > width + 12) e.x = -12;
+    }
+
+    // Decay vent glow
+    for (const v of quarryVents) {
+      v.glow = Math.max(0, v.glow - dt * 1.8);
+    }
+
+    // Decay camera shake
+    shake = Math.max(0, shake - dt * 36);
+
+    // Title screen idle animation
+    if (mode !== "playing") {
+      player.spinAngle += dt * 1.8;
+      player.x = arena.cx + Math.cos(time * 0.55) * arena.radius * 0.14;
+      player.y = arena.cy + Math.sin(time * 0.9) * arena.radius * 0.09;
+      updateParticles(dt);
+      return;
+    }
+
+    // Hitstop freeze frame for tactile shatter feel
+    if (hitstop > 0) {
+      hitstop -= dt;
+      return;
+    }
+
+    // Combo decay
+    if (comboTimer > 0) {
+      comboTimer -= dt;
+      if (comboTimer <= 0) {
+        combo = 1;
+        updateHUD();
+      }
+    }
+
+    // Player movement
+    let ix = 0;
+    let iy = 0;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) iy -= 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) iy += 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) ix -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) ix += 1;
+    const ilen = Math.hypot(ix, iy);
+    if (ilen > 0) {
+      ix /= ilen;
+      iy /= ilen;
+    }
+
+    const accel = player.dashTime > 0 ? 420 : 1480;
+    player.vx += ix * accel * dt;
+    player.vy += iy * accel * dt;
+
+    const drag = player.dashTime > 0 ? 0.94 : 0.88;
+    const dragPow = Math.pow(drag, dt * 60);
+    player.vx *= dragPow;
+    player.vy *= dragPow;
+
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+    constrainToQuarry(player, 0.5);
+
+    player.invuln = Math.max(0, player.invuln - dt);
+    player.dashTime = Math.max(0, player.dashTime - dt);
+    player.spin = Math.min(player.maxSpin, player.spin + dt * 16);
+    player.spinAngle += dt * (player.dashTime > 0 ? 18 : 3.8);
+    player.tiltX += (player.vx * 0.0022 - player.tiltX) * Math.min(1, dt * 10);
+    player.tiltY += (player.vy * 0.0022 - player.tiltY) * Math.min(1, dt * 10);
+
+    // Player trail
+    player.trail.push({ x: player.x, y: player.y, dash: player.dashTime > 0 });
+    if (player.trail.length > 14) player.trail.shift();
+
+    // Update spin bar
+    spinFill.style.width = `${(player.spin / player.maxSpin) * 100}%`;
+
+    // Spawners
+    shardTimer -= dt;
+    if (shardTimer <= 0) {
+      spawnShard();
+      shardTimer = Math.max(0.42, 1.35 - wave * 0.09);
+    }
+
+    mineTimer -= dt;
+    if (mineTimer <= 0 && mines.length < Math.min(2 + wave, 7)) {
+      spawnMine();
+      mineTimer = Math.max(1.8, 3.8 - wave * 0.18);
+    }
+
+    if (wave >= 2) {
+      pulseTimer -= dt;
+      if (pulseTimer <= 0) {
+        spawnPulse();
+        pulseTimer = Math.max(4.4, 8.2 - wave * 0.35);
+      }
+    }
+
+    // Prisms
+    for (let i = prisms.length - 1; i >= 0; i--) {
+      const p = prisms[i];
+      p.phase += dt * 3.5;
+      if (Math.hypot(player.x - p.x, player.y - p.y) < player.radius + p.r + 4) {
+        prisms.splice(i, 1);
+        player.spin = Math.min(player.maxSpin, player.spin + 22);
+        audio.pickup(combo);
+        spawnGlassShatter(p.x, p.y, p.color, 10);
+        spawnRing(p.x, p.y, p.color, 8, 42, 0.25);
+        addScore(50, p.x, p.y - 10, p.color);
+        spawnPrism();
+      }
+    }
+
+    // Shards
+    for (let i = shards.length - 1; i >= 0; i--) {
+      const s = shards[i];
+      if (s.telegraph > 0) {
+        s.telegraph -= dt;
+        continue;
+      }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life += dt;
+
+      const distFromCenter = Math.hypot(s.x - arena.cx, s.y - arena.cy);
+      if (distFromCenter > arena.radius + 70 || s.life > 4.5) {
+        shards.splice(i, 1);
+        continue;
+      }
+
+      if (Math.hypot(player.x - s.x, player.y - s.y) < player.radius + 11) {
+        if (player.dashTime > 0) {
+          shards.splice(i, 1);
+          shatters += 1;
+          hitstop = 0.032;
+          shake = Math.max(shake, 8);
+          audio.shatter();
+          spawnGlassShatter(s.x, s.y, "#ffb72b", 16);
+          spawnRing(s.x, s.y, "#ffb72b", 10, 52, 0.26);
+          addScore(100, s.x, s.y, "#ffb72b");
+        } else {
+          shards.splice(i, 1);
+          damagePlayer(s.x, s.y);
+        }
+      }
+    }
+
+    // Mines
+    for (let i = mines.length - 1; i >= 0; i--) {
+      const m = mines[i];
+      m.pulse += dt * 4.2;
+      const dx = player.x - m.x;
+      const dy = player.y - m.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      m.vx += (dx / dist) * m.speed * 1.4 * dt;
+      m.vy += (dy / dist) * m.speed * 1.4 * dt;
+      m.vx *= 0.96;
+      m.vy *= 0.96;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+
+      if (dist < player.radius + m.r) {
+        if (player.dashTime > 0) {
+          mines.splice(i, 1);
+          shatters += 1;
+          hitstop = 0.045;
+          shake = Math.max(shake, 10);
+          audio.shatter();
+          spawnGlassShatter(m.x, m.y, "#ff5d1f", 20);
+          spawnRing(m.x, m.y, "#ff5d1f", 14, 66, 0.3);
+          addScore(150, m.x, m.y, "#ff8a3d");
+        } else {
+          mines.splice(i, 1);
+          damagePlayer(m.x, m.y);
+        }
+      }
+    }
+
+    // Fracture Pulses (expanding molten rings)
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const pl = pulses[i];
+      pl.r += pl.speed * dt;
+      if (pl.r > pl.maxR) {
+        pulses.splice(i, 1);
+        continue;
+      }
+      if (!pl.hit && player.dashTime <= 0) {
+        const d = Math.hypot(player.x - pl.x, player.y - pl.y);
+        if (Math.abs(d - pl.r) < player.radius * 0.72) {
+          pl.hit = true;
+          damagePlayer(pl.x, pl.y);
+        }
+      }
+    }
+
+    updateParticles(dt);
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      if (p.kind === "shard") {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.96;
+        p.vy *= 0.96;
+        p.rot += p.vRot * dt;
+      } else if (p.kind === "ring") {
+        const t = 1 - p.life / p.maxLife;
+        p.r = p.endR * t;
+      }
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const pp = popups[i];
+      pp.life -= dt;
+      pp.y -= 42 * dt;
+      if (pp.life <= 0) popups.splice(i, 1);
+    }
+  }
+
+  // Drawing Helpers
+  function traceOctagon(cx, cy, r) {
+    ctx.beginPath();
+    for (let i = 0; i < arena.sides; i++) {
+      const a = (Math.PI * 2 * i) / arena.sides + Math.PI / arena.sides;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
+  function drawQuarry() {
+    // Deep volcanic background
+    const bgGrad = ctx.createRadialGradient(
+      arena.cx,
+      arena.cy,
+      arena.radius * 0.1,
+      arena.cx,
+      arena.cy,
+      Math.max(width, height) * 0.72
+    );
+    bgGrad.addColorStop(0, "#1c1926");
+    bgGrad.addColorStop(0.55, "#0d0f17");
+    bgGrad.addColorStop(1, "#05060a");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Outer stepped basalt rim
+    traceOctagon(arena.cx, arena.cy, arena.radius + 36);
+    ctx.fillStyle = "#0b0d14";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 93, 31, 0.22)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    traceOctagon(arena.cx, arena.cy, arena.radius + 16);
+    ctx.fillStyle = "#141824";
+    ctx.fill();
+    ctx.strokeStyle = "#2b334a";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Inner obsidian quarry floor
+    ctx.save();
+    traceOctagon(arena.cx, arena.cy, arena.radius);
+    const floorGrad = ctx.createRadialGradient(
+      arena.cx,
+      arena.cy,
+      20,
+      arena.cx,
+      arena.cy,
+      arena.radius
+    );
+    floorGrad.addColorStop(0, "#191e2e");
+    floorGrad.addColorStop(0.7, "#0f131e");
+    floorGrad.addColorStop(1, "#090b12");
+    ctx.fillStyle = floorGrad;
+    ctx.fill();
+    ctx.clip();
+
+    // Subtle concentric quarry rings
+    ctx.strokeStyle = "rgba(120, 140, 185, 0.08)";
+    ctx.lineWidth = 1;
+    for (let r = arena.radius * 0.25; r < arena.radius; r += arena.radius * 0.25) {
+      ctx.beginPath();
+      ctx.arc(arena.cx, arena.cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Glowing magma fissures
+    for (const c of basaltCracks) {
+      const pulse = 0.28 + 0.16 * Math.sin(time * 2.1 + c.phase);
+      ctx.beginPath();
+      c.pts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.strokeStyle = `rgba(255, 93, 31, ${pulse})`;
+      ctx.lineWidth = c.width + 1.5;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 198, 75, ${pulse * 0.8})`;
+      ctx.lineWidth = c.width * 0.6;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Crisp glass rim bevel
+    traceOctagon(arena.cx, arena.cy, arena.radius);
+    ctx.strokeStyle = "#3f4c6e";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 183, 43, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Rim Vents
+    for (const v of quarryVents) {
+      ctx.save();
+      ctx.translate(v.x, v.y);
+      ctx.rotate(v.angle);
+      const g = v.glow;
+      ctx.fillStyle = g > 0.05 ? `rgba(255, 140, 40, ${0.4 + g * 0.6})` : "#232a3d";
+      ctx.beginPath();
+      ctx.moveTo(-6, -10);
+      ctx.lineTo(8, 0);
+      ctx.lineTo(-6, 10);
+      ctx.closePath();
+      ctx.fill();
+      if (g > 0.05) {
+        ctx.shadowColor = "#ff5d1f";
+        ctx.shadowBlur = 18 * g;
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawEmbers() {
+    for (const e of bgEmbers) {
+      ctx.fillStyle = `rgba(255, 145, 50, ${e.alpha * (0.65 + 0.35 * Math.sin(time * 3 + e.phase))})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawPrisms() {
+    for (const p of prisms) {
+      const bob = Math.sin(p.phase) * 3;
+      ctx.save();
+      ctx.translate(p.x, p.y + bob);
+      ctx.rotate(p.phase * 0.6);
+
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 16;
+
+      ctx.beginPath();
+      ctx.moveTo(0, -p.r);
+      ctx.lineTo(p.r * 0.78, 0);
+      ctx.lineTo(0, p.r);
+      ctx.lineTo(-p.r * 0.78, 0);
+      ctx.closePath();
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawShards() {
+    for (const s of shards) {
+      if (s.telegraph > 0) {
+        const progress = 1 - s.telegraph / s.maxTelegraph;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 93, 31, ${0.22 + progress * 0.55})`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(
+          s.x + Math.cos(s.angle) * arena.radius * 1.6,
+          s.y + Math.sin(s.angle) * arena.radius * 1.6
+        );
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.shadowColor = "#ff5d1f";
+      ctx.shadowBlur = 12;
+
+      ctx.beginPath();
+      ctx.moveTo(s.len * 0.65, 0);
+      ctx.lineTo(-s.len * 0.5, -s.width);
+      ctx.lineTo(-s.len * 0.28, 0);
+      ctx.lineTo(-s.len * 0.5, s.width);
+      ctx.closePath();
+      ctx.fillStyle = "#161925";
+      ctx.fill();
+      ctx.strokeStyle = "#ff7a33";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawMines() {
+    for (const m of mines) {
+      const s = 1 + Math.sin(m.pulse) * 0.1;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.scale(s, s);
+      ctx.rotate(time * 1.4);
+
+      ctx.shadowColor = "#ff4518";
+      ctx.shadowBlur = 16;
+
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI * 2 * i) / 6;
+        const r = i % 2 === 0 ? m.r : m.r * 0.72;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "#221010";
+      ctx.fill();
+      ctx.strokeStyle = "#ff5d1f";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffb72b";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawPulses() {
+    for (const pl of pulses) {
+      const alpha = Math.max(0, 1 - pl.r / pl.maxR);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pl.x, pl.y, pl.r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 93, 31, ${0.35 + alpha * 0.6})`;
+      ctx.lineWidth = 4;
+      ctx.shadowColor = "#ff5d1f";
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawGyroscope() {
+    // Motion trail
+    for (let i = 0; i < player.trail.length; i++) {
+      const t = player.trail[i];
+      const frac = i / player.trail.length;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, player.radius * (0.35 + frac * 0.55), 0, Math.PI * 2);
+      ctx.fillStyle = t.dash
+        ? `rgba(255, 183, 43, ${frac * 0.34})`
+        : `rgba(110, 231, 248, ${frac * 0.14})`;
+      ctx.fill();
+    }
+
+    const blink = player.invuln > 0 && player.dashTime <= 0 && Math.floor(time * 18) % 2 === 0;
+    if (blink) return;
+
+    const dashing = player.dashTime > 0;
+    ctx.save();
+    ctx.translate(player.x, player.y);
+
+    // Diegetic outer spin aura
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (player.spin / player.maxSpin));
+    ctx.strokeStyle = dashing ? "rgba(255, 224, 130, 0.9)" : "rgba(255, 183, 43, 0.45)";
+    ctx.lineWidth = dashing ? 3 : 2;
+    ctx.stroke();
+
+    // Outer gimbal ring
+    ctx.save();
+    ctx.rotate(player.spinAngle);
+    ctx.scale(1, 0.48 + 0.32 * Math.sin(player.spinAngle * 0.7));
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius + 3, 0, Math.PI * 2);
+    ctx.strokeStyle = dashing ? "#ffd166" : "#ffb72b";
+    ctx.lineWidth = dashing ? 3.5 : 2.5;
+    ctx.shadowColor = dashing ? "#ff5d1f" : "#ffb72b";
+    ctx.shadowBlur = dashing ? 20 : 10;
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner counter-rotating gimbal ring
+    ctx.save();
+    ctx.rotate(-player.spinAngle * 1.45 + 0.9);
+    ctx.scale(0.5 + 0.3 * Math.cos(player.spinAngle), 1);
+    ctx.beginPath();
+    ctx.arc(0, 0, player.radius - 2, 0, Math.PI * 2);
+    ctx.strokeStyle = dashing ? "#fff3b0" : "#6ee7f8";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Obsidian core octahedron
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.fillStyle = dashing ? "#ffedd5" : "#111623";
+    ctx.fill();
+    ctx.strokeStyle = dashing ? "#ff5d1f" : "#93e8f8";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(-2.5, -2.5, 3, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      if (p.kind === "ring") {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.strokeStyle = p.color;
+        ctx.globalAlpha = alpha * 0.8;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(p.size, 0);
+        ctx.lineTo(-p.size * 0.7, -p.size * 0.65);
+        ctx.lineTo(-p.size * 0.5, p.size * 0.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    for (const pp of popups) {
+      const alpha = Math.max(0, pp.life / pp.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = "800 15px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = pp.color;
+      ctx.shadowColor = "rgba(0,0,0,0.85)";
+      ctx.shadowBlur = 8;
+      ctx.fillText(pp.text, pp.x, pp.y);
+      ctx.restore();
+    }
+  }
+
+  function render() {
+    ctx.save();
+    if (shake > 0.2) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    drawQuarry();
+    drawEmbers();
+    drawPulses();
+    drawPrisms();
+    drawMines();
+    drawShards();
+    drawGyroscope();
+    drawParticles();
+
+    ctx.restore();
+  }
+
+  // Main Loop
+  let lastTs = performance.now();
+  function frame(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
