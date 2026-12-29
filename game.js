@@ -103,6 +103,7 @@
   let lavaRivers = [];
   let obsidianRocks = [];
   let crystalClusters = [];
+  let tiltingPlatforms = [];
 
   function buildQuarryGeometry() {
     const cx = width * 0.5;
@@ -231,6 +232,37 @@
           phase: Math.random() * Math.PI * 2,
         });
       }
+    }
+
+    // 4 floating basalt platforms that tilt in response to external quarry forces
+    tiltingPlatforms = [];
+    const platDist = radius * 0.58;
+    const platAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
+    for (let i = 0; i < platAngles.length; i++) {
+      const a = platAngles[i];
+      tiltingPlatforms.push({
+        x: cx + Math.cos(a) * platDist,
+        y: cy + Math.sin(a) * platDist,
+        w: Math.max(58, radius * 0.28),
+        h: Math.max(24, radius * 0.11),
+        tilt: 0,
+        tiltVel: 0,
+        lift: 0,
+        glow: 0,
+        phase: i * 1.57,
+      });
+    }
+  }
+
+  function applyQuarryForce(fx, fy, strength = 1) {
+    for (const pl of tiltingPlatforms) {
+      const dx = pl.x - fx;
+      const dy = pl.y - fy;
+      const dist = Math.hypot(dx, dy) || 1;
+      const falloff = Math.max(0.18, 1 - dist / (arena.radius * 1.25));
+      const dir = dx >= 0 ? 1 : -1;
+      pl.tiltVel += dir * strength * falloff * 1.8;
+      pl.glow = Math.min(1, pl.glow + 0.45 * falloff);
     }
   }
 
@@ -533,6 +565,7 @@
     player.vx = dx * 690;
     player.vy = dy * 690;
     shake = Math.max(shake, 5);
+    applyQuarryForce(player.x, player.y, 0.75);
     audio.dash();
     spawnRing(player.x, player.y, "#ffb72b", 18, 68, 0.26);
     for (let i = 0; i < 12; i++) {
@@ -681,6 +714,7 @@
     comboTimer = 0;
     hitstop = 0.08;
     shake = 14;
+    applyQuarryForce(sourceX, sourceY, 1.8);
     audio.hurt();
 
     const angle = Math.atan2(player.y - sourceY, player.x - sourceX);
@@ -768,6 +802,46 @@
         rg.userVel *= Math.pow(0.93, dt * 60);
         if (Math.abs(rg.userVel) < 0.01) rg.userVel = 0;
       }
+    }
+
+    // Update tilting basalt platforms from external quarry forces
+    let totalRingTorque = 0;
+    for (const rg of gyroRings) totalRingTorque += rg.userVel;
+    for (const pl of tiltingPlatforms) {
+      let targetTilt = Math.sin(time * 1.1 + pl.phase) * 0.025; // subtle volcanic tremor
+
+      // Torque from manual gyroscope ring rotation
+      if (Math.abs(totalRingTorque) > 0.05) {
+        targetTilt += Math.max(-0.28, Math.min(0.28, totalRingTorque * 0.04));
+        pl.glow = Math.min(1, pl.glow + Math.abs(totalRingTorque) * dt * 0.12);
+      }
+
+      // Weight lean when the player moves across the platform
+      const pdx = player.x - pl.x;
+      const pdy = player.y - pl.y;
+      if (Math.abs(pdx) < pl.w * 0.6 && Math.abs(pdy) < pl.h * 0.9) {
+        targetTilt += (pdx / (pl.w * 0.5)) * 0.22;
+        pl.glow = Math.min(1, pl.glow + dt * 1.6);
+      }
+
+      // Impulse when an expanding Fracture Pulse sweeps across the platform
+      const distCenter = Math.hypot(pl.x - arena.cx, pl.y - arena.cy);
+      for (const pulse of pulses) {
+        if (Math.abs(pulse.r - distCenter) < 18) {
+          pl.tiltVel += (pl.x >= arena.cx ? 1 : -1) * 2.4 * dt;
+          pl.glow = 1;
+        }
+      }
+
+      // Spring-damper physics back toward targetTilt
+      const spring = 26;
+      const damping = 4.6;
+      pl.tiltVel += (targetTilt - pl.tilt) * spring * dt;
+      pl.tiltVel *= Math.max(0, 1 - damping * dt);
+      pl.tilt += pl.tiltVel * dt;
+      pl.tilt = Math.max(-0.42, Math.min(0.42, pl.tilt));
+      pl.lift = Math.sin(time * 1.8 + pl.phase) * 2.5;
+      pl.glow = Math.max(0, pl.glow - dt * 1.2);
     }
 
     // Title screen idle animation
@@ -1647,6 +1721,44 @@
     ctx.restore();
   }
 
+  function drawTiltingPlatforms() {
+    for (const pl of tiltingPlatforms) {
+      ctx.save();
+      ctx.translate(pl.x, pl.y + pl.lift);
+      ctx.rotate(pl.tilt);
+
+      const hw = pl.w * 0.5;
+      const hh = pl.h * 0.5;
+
+      // Cast magma shadow beneath the tilted slab
+      ctx.beginPath();
+      ctx.roundRect(-hw + 3, hh * 0.65, pl.w - 6, 8, 4);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fill();
+
+      // Underside lava-lit bevel
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh + 5, pl.w, pl.h, 5);
+      ctx.fillStyle = pl.glow > 0.1 ? `rgba(255, 110, 40, ${0.28 + pl.glow * 0.42})` : "#1c1518";
+      ctx.fill();
+
+      // Obsidian slab top surface
+      ctx.beginPath();
+      ctx.roundRect(-hw, -hh, pl.w, pl.h, 5);
+      ctx.fillStyle = "#151c2c";
+      ctx.fill();
+      ctx.strokeStyle = pl.glow > 0.15 ? "#ffb72b" : "#3a4a6e";
+      ctx.lineWidth = pl.glow > 0.15 ? 2 : 1.4;
+      ctx.stroke();
+
+      // Center equilibrium notch
+      ctx.fillStyle = pl.glow > 0.15 ? "#6ee7f8" : "rgba(110, 231, 248, 0.35)";
+      ctx.fillRect(-10, -2, 20, 4);
+
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -1655,6 +1767,7 @@
 
     drawQuarry();
     drawCentralGyroscope();
+    drawTiltingPlatforms();
     drawEmbers();
     drawPulses();
     drawPrisms();
