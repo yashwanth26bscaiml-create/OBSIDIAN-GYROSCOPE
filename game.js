@@ -292,6 +292,8 @@
   let hitstop = 0;
   let shake = 0;
   let waveProgress = 0;
+  let lastPolarity = 0; // 0 = none, +1 = positive, -1 = negative
+  let bridgeLockedTimer = 0; // > 0 locks the quarry bridge flat
 
   // Player: Small 2D Quarry Explorer with Obsidian Gyroscope relic
   const player = {
@@ -478,6 +480,8 @@
     hitstop = 0;
     shake = 0;
     waveProgress = 0;
+    lastPolarity = 0;
+    bridgeLockedTimer = 0;
 
     prisms = [];
     polarityBlocks = [];
@@ -823,44 +827,54 @@
       }
     }
 
-    // Update tilting basalt platforms from external quarry forces
-    let totalRingTorque = 0;
-    for (const rg of gyroRings) totalRingTorque += rg.userVel;
-    for (const pl of tiltingPlatforms) {
-      let targetTilt = Math.sin(time * 1.1 + pl.phase) * 0.025; // subtle volcanic tremor
-
-      // Torque from manual gyroscope ring rotation
-      if (Math.abs(totalRingTorque) > 0.05) {
-        targetTilt += Math.max(-0.28, Math.min(0.28, totalRingTorque * 0.04));
-        pl.glow = Math.min(1, pl.glow + Math.abs(totalRingTorque) * dt * 0.12);
+    // Update tilting basalt platforms from external quarry forces (unless bridge is locked)
+    if (bridgeLockedTimer > 0) {
+      bridgeLockedTimer = Math.max(0, bridgeLockedTimer - dt);
+      for (const pl of tiltingPlatforms) {
+        pl.tilt *= Math.pow(0.82, dt * 60);
+        pl.tiltVel = 0;
+        pl.lift = 0;
+        pl.glow = Math.max(pl.glow, 0.85);
       }
+    } else {
+      let totalRingTorque = 0;
+      for (const rg of gyroRings) totalRingTorque += rg.userVel;
+      for (const pl of tiltingPlatforms) {
+        let targetTilt = Math.sin(time * 1.1 + pl.phase) * 0.025; // subtle volcanic tremor
 
-      // Weight lean when the player moves across the platform
-      const pdx = player.x - pl.x;
-      const pdy = player.y - pl.y;
-      if (Math.abs(pdx) < pl.w * 0.6 && Math.abs(pdy) < pl.h * 0.9) {
-        targetTilt += (pdx / (pl.w * 0.5)) * 0.22;
-        pl.glow = Math.min(1, pl.glow + dt * 1.6);
-      }
-
-      // Impulse when an expanding Fracture Pulse sweeps across the platform
-      const distCenter = Math.hypot(pl.x - arena.cx, pl.y - arena.cy);
-      for (const pulse of pulses) {
-        if (Math.abs(pulse.r - distCenter) < 18) {
-          pl.tiltVel += (pl.x >= arena.cx ? 1 : -1) * 2.4 * dt;
-          pl.glow = 1;
+        // Torque from manual gyroscope ring rotation
+        if (Math.abs(totalRingTorque) > 0.05) {
+          targetTilt += Math.max(-0.28, Math.min(0.28, totalRingTorque * 0.04));
+          pl.glow = Math.min(1, pl.glow + Math.abs(totalRingTorque) * dt * 0.12);
         }
-      }
 
-      // Spring-damper physics back toward targetTilt
-      const spring = 26;
-      const damping = 4.6;
-      pl.tiltVel += (targetTilt - pl.tilt) * spring * dt;
-      pl.tiltVel *= Math.max(0, 1 - damping * dt);
-      pl.tilt += pl.tiltVel * dt;
-      pl.tilt = Math.max(-0.42, Math.min(0.42, pl.tilt));
-      pl.lift = Math.sin(time * 1.8 + pl.phase) * 2.5;
-      pl.glow = Math.max(0, pl.glow - dt * 1.2);
+        // Weight lean when the player moves across the platform
+        const pdx = player.x - pl.x;
+        const pdy = player.y - pl.y;
+        if (Math.abs(pdx) < pl.w * 0.6 && Math.abs(pdy) < pl.h * 0.9) {
+          targetTilt += (pdx / (pl.w * 0.5)) * 0.22;
+          pl.glow = Math.min(1, pl.glow + dt * 1.6);
+        }
+
+        // Impulse when an expanding Fracture Pulse sweeps across the platform
+        const distCenter = Math.hypot(pl.x - arena.cx, pl.y - arena.cy);
+        for (const pulse of pulses) {
+          if (Math.abs(pulse.r - distCenter) < 18) {
+            pl.tiltVel += (pl.x >= arena.cx ? 1 : -1) * 2.4 * dt;
+            pl.glow = 1;
+          }
+        }
+
+        // Spring-damper physics back toward targetTilt
+        const spring = 26;
+        const damping = 4.6;
+        pl.tiltVel += (targetTilt - pl.tilt) * spring * dt;
+        pl.tiltVel *= Math.max(0, 1 - damping * dt);
+        pl.tilt += pl.tiltVel * dt;
+        pl.tilt = Math.max(-0.42, Math.min(0.42, pl.tilt));
+        pl.lift = Math.sin(time * 1.8 + pl.phase) * 2.5;
+        pl.glow = Math.max(0, pl.glow - dt * 1.2);
+      }
     }
 
     // Title screen idle animation
@@ -1031,6 +1045,21 @@
             player.vy += Math.sin(pushA) * 210;
             addPopup(b.x, b.y - 12, "- CHARGE", color);
           }
+        }
+        // Check for opposite polarity pairing (+ and -) to lock the bridge
+        if (lastPolarity !== 0 && lastPolarity !== b.polarity) {
+          lastPolarity = 0;
+          bridgeLockedTimer = 6.0;
+          for (const pl of tiltingPlatforms) {
+            pl.tiltVel = 0;
+            pl.glow = 1;
+          }
+          audio.waveUp();
+          spawnRing(arena.cx, arena.cy, "#6ee7f8", 22, arena.radius * 0.82, 0.55);
+          addPopup(arena.cx, arena.cy - 28, "BRIDGE LOCKED", "#6ee7f8");
+          addScore(150, arena.cx, arena.cy + 6, "#ffb72b");
+        } else {
+          lastPolarity = b.polarity;
         }
         spawnPolarityBlock(b.polarity);
       }
@@ -1782,6 +1811,30 @@
   }
 
   function drawTiltingPlatforms() {
+    const locked = bridgeLockedTimer > 0;
+
+    // Draw locked energy bridge beams connecting the 4 platforms when paired
+    if (locked && tiltingPlatforms.length === 4) {
+      const pulse = 0.65 + 0.3 * Math.sin(time * 8);
+      ctx.save();
+      ctx.strokeStyle = `rgba(110, 231, 248, ${0.55 * pulse})`;
+      ctx.lineWidth = 5;
+      ctx.shadowColor = "#6ee7f8";
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      for (let i = 0; i < tiltingPlatforms.length; i++) {
+        const a = tiltingPlatforms[i];
+        const b = tiltingPlatforms[(i + 1) % tiltingPlatforms.length];
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 214, 102, ${0.75 * pulse})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const pl of tiltingPlatforms) {
       ctx.save();
       ctx.translate(pl.x, pl.y + pl.lift);
@@ -1799,20 +1852,24 @@
       // Underside lava-lit bevel
       ctx.beginPath();
       ctx.roundRect(-hw, -hh + 5, pl.w, pl.h, 5);
-      ctx.fillStyle = pl.glow > 0.1 ? `rgba(255, 110, 40, ${0.28 + pl.glow * 0.42})` : "#1c1518";
+      ctx.fillStyle = locked
+        ? "rgba(110, 231, 248, 0.35)"
+        : pl.glow > 0.1
+          ? `rgba(255, 110, 40, ${0.28 + pl.glow * 0.42})`
+          : "#1c1518";
       ctx.fill();
 
       // Obsidian slab top surface
       ctx.beginPath();
       ctx.roundRect(-hw, -hh, pl.w, pl.h, 5);
-      ctx.fillStyle = "#151c2c";
+      ctx.fillStyle = locked ? "#122436" : "#151c2c";
       ctx.fill();
-      ctx.strokeStyle = pl.glow > 0.15 ? "#ffb72b" : "#3a4a6e";
-      ctx.lineWidth = pl.glow > 0.15 ? 2 : 1.4;
+      ctx.strokeStyle = locked ? "#6ee7f8" : pl.glow > 0.15 ? "#ffb72b" : "#3a4a6e";
+      ctx.lineWidth = locked || pl.glow > 0.15 ? 2 : 1.4;
       ctx.stroke();
 
       // Center equilibrium notch
-      ctx.fillStyle = pl.glow > 0.15 ? "#6ee7f8" : "rgba(110, 231, 248, 0.35)";
+      ctx.fillStyle = locked ? "#ffd166" : pl.glow > 0.15 ? "#6ee7f8" : "rgba(110, 231, 248, 0.35)";
       ctx.fillRect(-10, -2, 20, 4);
 
       ctx.restore();
