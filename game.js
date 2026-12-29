@@ -16,6 +16,7 @@
   const comboBadge = document.getElementById("combo-badge");
   const spinFill = document.getElementById("spin-fill");
   const shieldPips = document.getElementById("shield-pips");
+  const restartBtn = document.getElementById("restart-btn");
   const muteBtn = document.getElementById("mute-btn");
   const iconSoundOn = document.getElementById("icon-sound-on");
   const iconSoundOff = document.getElementById("icon-sound-off");
@@ -95,6 +96,13 @@
     iconSoundOff.classList.toggle("hidden", !audio.muted);
   }
   muteBtn.addEventListener("click", toggleMute);
+
+  function restartCurrentLevel() {
+    audio.ensure();
+    if (wave >= 2) startLevel2();
+    else startGame();
+  }
+  restartBtn.addEventListener("click", restartCurrentLevel);
 
   // Viewport & Arena Geometry
   let width = 0;
@@ -361,6 +369,10 @@
     }
     if (code === "KeyM") {
       toggleMute();
+      return;
+    }
+    if (code === "KeyR" && mode === "playing") {
+      restartCurrentLevel();
       return;
     }
     keys.add(code);
