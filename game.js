@@ -255,10 +255,10 @@
       });
     }
 
-    // Satellite gyroscope nodes introduced in Level 2+
+    // Satellite gyroscope nodes introduced in Level 2+, each linked to specific platforms
     satelliteNodes = [
-      { orbitDist: radius * 0.52, angle: 0, speed: 0.42, r: 24, spin: 0, color: "#a5b4fc" },
-      { orbitDist: radius * 0.52, angle: Math.PI, speed: 0.42, r: 24, spin: 1.5, color: "#ff9f2b" },
+      { orbitDist: radius * 0.52, angle: 0, speed: 0.42, r: 24, spin: 0, color: "#a5b4fc", platformIds: [0, 2] },
+      { orbitDist: radius * 0.52, angle: Math.PI, speed: 0.42, r: 24, spin: 1.5, color: "#ff9f2b", platformIds: [1, 3] },
     ];
   }
 
@@ -886,15 +886,25 @@
         pl.glow = Math.max(pl.glow, 0.85);
       }
     } else {
-      let totalRingTorque = 0;
-      for (const rg of gyroRings) totalRingTorque += rg.userVel;
-      for (const pl of tiltingPlatforms) {
+      // Torque from specific gyroscope assemblies affecting their linked platforms
+      for (let i = 0; i < tiltingPlatforms.length; i++) {
+        const pl = tiltingPlatforms[i];
+        const ringIdx = i < 2 ? 0 : 1; // Ring 0 drives platforms 0 & 1; Ring 1 drives platforms 2 & 3
+        const linkedRingVel = gyroRings[ringIdx].userVel;
         let targetTilt = Math.sin(time * 1.1 + pl.phase) * 0.025; // subtle volcanic tremor
 
-        // Torque from manual gyroscope ring rotation
-        if (Math.abs(totalRingTorque) > 0.05) {
-          targetTilt += Math.max(-0.28, Math.min(0.28, totalRingTorque * 0.04));
-          pl.glow = Math.min(1, pl.glow + Math.abs(totalRingTorque) * dt * 0.12);
+        if (Math.abs(linkedRingVel) > 0.05) {
+          targetTilt += Math.max(-0.28, Math.min(0.28, linkedRingVel * 0.055));
+          pl.glow = Math.min(1, pl.glow + Math.abs(linkedRingVel) * dt * 0.16);
+        }
+
+        // Satellite gyroscope nodes affect only their linked platforms in Level 2+
+        if (wave >= 2) {
+          for (const node of satelliteNodes) {
+            if (node.platformIds.includes(i)) {
+              targetTilt += Math.sin(node.spin * 0.9) * 0.09;
+            }
+          }
         }
 
         // Weight lean when the player moves across the platform
@@ -2132,7 +2142,7 @@
       const nx = arena.cx + Math.cos(node.angle) * node.orbitDist;
       const ny = arena.cy + Math.sin(node.angle) * node.orbitDist;
 
-      // Energy tether connecting satellite node to the central gyroscope
+      // Energy tether connecting satellite node to the central gyroscope and its linked platforms
       ctx.save();
       ctx.strokeStyle = node.color;
       ctx.globalAlpha = 0.22 + 0.12 * Math.sin(time * 5 + node.spin);
@@ -2141,6 +2151,13 @@
       ctx.beginPath();
       ctx.moveTo(arena.cx, arena.cy);
       ctx.lineTo(nx, ny);
+      for (const pid of node.platformIds) {
+        const pl = tiltingPlatforms[pid];
+        if (pl) {
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(pl.x, pl.y + pl.lift);
+        }
+      }
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
