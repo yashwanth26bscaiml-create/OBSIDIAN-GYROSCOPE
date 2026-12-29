@@ -249,6 +249,7 @@
         tiltVel: 0,
         lift: 0,
         glow: 0,
+        shake: 0,
         phase: i * 1.57,
       });
     }
@@ -263,6 +264,7 @@
       const dir = dx >= 0 ? 1 : -1;
       pl.tiltVel += dir * strength * falloff * 1.8;
       pl.glow = Math.min(1, pl.glow + 0.45 * falloff);
+      pl.shake = Math.min(10, pl.shake + Math.abs(strength) * falloff * 5.2);
     }
   }
 
@@ -828,6 +830,9 @@
     }
 
     // Update tilting basalt platforms from external quarry forces (unless bridge is locked)
+    for (const pl of tiltingPlatforms) {
+      pl.shake = Math.max(0, pl.shake - dt * 16);
+    }
     if (bridgeLockedTimer > 0) {
       bridgeLockedTimer = Math.max(0, bridgeLockedTimer - dt);
       for (const pl of tiltingPlatforms) {
@@ -862,6 +867,7 @@
           if (Math.abs(pulse.r - distCenter) < 18) {
             pl.tiltVel += (pl.x >= arena.cx ? 1 : -1) * 2.4 * dt;
             pl.glow = 1;
+            pl.shake = Math.min(10, pl.shake + 4.5);
           }
         }
 
@@ -1053,6 +1059,7 @@
           for (const pl of tiltingPlatforms) {
             pl.tiltVel = 0;
             pl.glow = 1;
+            pl.shake = 6.5;
           }
           audio.waveUp();
           spawnRing(arena.cx, arena.cy, "#6ee7f8", 22, arena.radius * 0.82, 0.55);
@@ -1836,8 +1843,10 @@
     }
 
     for (const pl of tiltingPlatforms) {
+      const sx = pl.shake > 0.1 ? (Math.random() - 0.5) * pl.shake : 0;
+      const sy = pl.shake > 0.1 ? (Math.random() - 0.5) * pl.shake : 0;
       ctx.save();
-      ctx.translate(pl.x, pl.y + pl.lift);
+      ctx.translate(pl.x + sx, pl.y + pl.lift + sy);
       ctx.rotate(pl.tilt);
 
       const hw = pl.w * 0.5;
