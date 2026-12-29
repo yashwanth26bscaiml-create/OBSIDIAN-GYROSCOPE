@@ -261,7 +261,7 @@
   let shake = 0;
   let waveProgress = 0;
 
-  // Player: The Obsidian Gyroscope
+  // Player: Small 2D Quarry Explorer with Obsidian Gyroscope relic
   const player = {
     x: 0,
     y: 0,
@@ -276,6 +276,12 @@
     spinAngle: 0,
     tiltX: 0,
     tiltY: 0,
+    facing: 1,
+    walkCycle: 0,
+    isMoving: false,
+    interactTimer: 0,
+    interactColor: "#6ee7f8",
+    stepTimer: 0,
     trail: [],
   };
 
@@ -417,6 +423,8 @@
     player.spin -= 32;
     player.dashTime = 0.28;
     player.invuln = Math.max(player.invuln, 0.32);
+    player.interactTimer = 0.34;
+    player.interactColor = "#ffb72b";
 
     // Determine dash direction from input or current velocity
     let dx = 0;
@@ -704,10 +712,40 @@
 
     player.invuln = Math.max(0, player.invuln - dt);
     player.dashTime = Math.max(0, player.dashTime - dt);
+    player.interactTimer = Math.max(0, player.interactTimer - dt);
     player.spin = Math.min(player.maxSpin, player.spin + dt * 16);
     player.spinAngle += dt * (player.dashTime > 0 ? 18 : 3.8);
     player.tiltX += (player.vx * 0.0022 - player.tiltX) * Math.min(1, dt * 10);
     player.tiltY += (player.vy * 0.0022 - player.tiltY) * Math.min(1, dt * 10);
+
+    // Character facing & walk/idle animation cycle
+    const speed = Math.hypot(player.vx, player.vy);
+    player.isMoving = ilen > 0 || speed > 36;
+    if (Math.abs(ix) > 0.1) player.facing = ix > 0 ? 1 : -1;
+    else if (Math.abs(player.vx) > 25) player.facing = player.vx > 0 ? 1 : -1;
+
+    if (player.isMoving) {
+      player.walkCycle += dt * (8 + Math.min(speed / 45, 7));
+      player.stepTimer -= dt;
+      if (player.stepTimer <= 0 && player.dashTime <= 0) {
+        player.stepTimer = 0.18;
+        particles.push({
+          x: player.x + (Math.random() - 0.5) * 6,
+          y: player.y + 13,
+          vx: -player.vx * 0.12 + (Math.random() - 0.5) * 20,
+          vy: -8 - Math.random() * 14,
+          size: 2.2 + Math.random() * 2,
+          rot: Math.random() * Math.PI,
+          vRot: (Math.random() - 0.5) * 6,
+          life: 0.28,
+          maxLife: 0.28,
+          color: "rgba(255, 160, 90, 0.65)",
+          kind: "shard",
+        });
+      }
+    } else {
+      player.walkCycle += dt * 1.4;
+    }
 
     // Player trail
     player.trail.push({ x: player.x, y: player.y, dash: player.dashTime > 0 });
@@ -744,6 +782,8 @@
       if (Math.hypot(player.x - p.x, player.y - p.y) < player.radius + p.r + 4) {
         prisms.splice(i, 1);
         player.spin = Math.min(player.maxSpin, player.spin + 22);
+        player.interactTimer = 0.36;
+        player.interactColor = p.color;
         audio.pickup(combo);
         spawnGlassShatter(p.x, p.y, p.color, 10);
         spawnRing(p.x, p.y, p.color, 8, 42, 0.25);
@@ -773,6 +813,8 @@
         if (player.dashTime > 0) {
           shards.splice(i, 1);
           shatters += 1;
+          player.interactTimer = 0.3;
+          player.interactColor = "#ffb72b";
           hitstop = 0.032;
           shake = Math.max(shake, 8);
           audio.shatter();
@@ -1206,54 +1248,140 @@
     if (blink) return;
 
     const dashing = player.dashTime > 0;
+    const interacting = player.interactTimer > 0;
+    const walking = player.isMoving && !dashing;
+    const bob = walking
+      ? Math.abs(Math.sin(player.walkCycle)) * -3.2
+      : Math.sin(time * 3.1) * 1.6;
+    const stride = walking ? Math.sin(player.walkCycle) : 0;
+    const lean = dashing ? 0.24 * player.facing : walking ? 0.08 * player.facing : 0;
+
     ctx.save();
     ctx.translate(player.x, player.y);
 
+    // Ground contact shadow
+    ctx.beginPath();
+    ctx.ellipse(0, 15, dashing ? 13 : 10, 4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.fill();
+
     // Diegetic outer spin aura
     ctx.beginPath();
-    ctx.arc(0, 0, player.radius + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (player.spin / player.maxSpin));
-    ctx.strokeStyle = dashing ? "rgba(255, 224, 130, 0.9)" : "rgba(255, 183, 43, 0.45)";
+    ctx.arc(0, 0, player.radius + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (player.spin / player.maxSpin));
+    ctx.strokeStyle = dashing ? "rgba(255, 224, 130, 0.9)" : "rgba(255, 183, 43, 0.4)";
     ctx.lineWidth = dashing ? 3 : 2;
     ctx.stroke();
 
-    // Outer gimbal ring
+    // Orbiting outer Obsidian Gyroscope gimbal ring (behind/around character)
     ctx.save();
     ctx.rotate(player.spinAngle);
-    ctx.scale(1, 0.48 + 0.32 * Math.sin(player.spinAngle * 0.7));
+    ctx.scale(1, 0.44 + 0.26 * Math.sin(player.spinAngle * 0.7));
     ctx.beginPath();
-    ctx.arc(0, 0, player.radius + 3, 0, Math.PI * 2);
-    ctx.strokeStyle = dashing ? "#ffd166" : "#ffb72b";
-    ctx.lineWidth = dashing ? 3.5 : 2.5;
-    ctx.shadowColor = dashing ? "#ff5d1f" : "#ffb72b";
-    ctx.shadowBlur = dashing ? 20 : 10;
+    ctx.arc(0, 0, player.radius + 5, 0, Math.PI * 2);
+    ctx.strokeStyle = dashing ? "#ffd166" : interacting ? player.interactColor : "#ffb72b";
+    ctx.lineWidth = dashing || interacting ? 3 : 2.1;
+    ctx.shadowColor = dashing ? "#ff5d1f" : interacting ? player.interactColor : "#ffb72b";
+    ctx.shadowBlur = dashing || interacting ? 18 : 8;
     ctx.stroke();
     ctx.restore();
 
     // Inner counter-rotating gimbal ring
     ctx.save();
     ctx.rotate(-player.spinAngle * 1.45 + 0.9);
-    ctx.scale(0.5 + 0.3 * Math.cos(player.spinAngle), 1);
+    ctx.scale(0.46 + 0.24 * Math.cos(player.spinAngle), 1);
     ctx.beginPath();
-    ctx.arc(0, 0, player.radius - 2, 0, Math.PI * 2);
-    ctx.strokeStyle = dashing ? "#fff3b0" : "#6ee7f8";
-    ctx.lineWidth = 2;
+    ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
+    ctx.strokeStyle = dashing ? "#fff3b0" : "rgba(110, 231, 248, 0.72)";
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
 
-    // Obsidian core octahedron
+    // --- Small 2D Player Character ---
+    ctx.save();
+    ctx.translate(0, bob);
+    ctx.rotate(lean);
+    ctx.scale(player.facing, 1);
+
+    // Flowing scarf (sways on idle, streams behind while walking/dashing)
+    const scarfWave = Math.sin(time * (walking ? 12 : 4)) * (walking ? 4 : 2.2);
     ctx.beginPath();
-    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
-    ctx.fillStyle = dashing ? "#ffedd5" : "#111623";
-    ctx.fill();
-    ctx.strokeStyle = dashing ? "#ff5d1f" : "#93e8f8";
-    ctx.lineWidth = 2;
+    ctx.moveTo(-2, -1);
+    ctx.quadraticCurveTo(-11, 2 + scarfWave, -17 - (dashing ? 5 : 0), 5 - scarfWave * 0.4);
+    ctx.strokeStyle = dashing ? "#ffd166" : "#ff6a2b";
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = "round";
     ctx.stroke();
 
+    // Back leg
+    ctx.strokeStyle = "#1b2234";
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.arc(-2.5, -2.5, 3, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-    ctx.fill();
+    ctx.moveTo(-2, 7);
+    ctx.lineTo(-2 - stride * 5, 13.5);
+    ctx.stroke();
 
+    // Front leg
+    ctx.strokeStyle = "#2b354f";
+    ctx.beginPath();
+    ctx.moveTo(2, 7);
+    ctx.lineTo(2 + stride * 5, 13.5);
+    ctx.stroke();
+
+    // Cloak / Tunic torso
+    ctx.fillStyle = "#151b2a";
+    ctx.strokeStyle = dashing ? "#ffb72b" : "#6ee7f8";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-6.5, -2);
+    ctx.lineTo(6.5, -2);
+    ctx.lineTo(8, 8.5);
+    ctx.lineTo(-8, 8.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Hooded obsidian head
+    ctx.fillStyle = "#0e121d";
+    ctx.strokeStyle = "#3f4f73";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, -7.5, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing visor / eyes (blinks softly on idle, flares on interaction)
+    const isBlinking = !walking && !dashing && !interacting && Math.sin(time * 0.9) > 0.97;
+    if (!isBlinking) {
+      ctx.fillStyle = interacting ? player.interactColor : dashing ? "#fff3b0" : "#6ee7f8";
+      ctx.shadowColor = interacting ? player.interactColor : "#6ee7f8";
+      ctx.shadowBlur = interacting || dashing ? 10 : 5;
+      ctx.fillRect(1.2, -9.2, 4.4, 2.5);
+      ctx.shadowBlur = 0;
+    }
+
+    // Front arm & arcane gauntlet (raises during interaction animation)
+    ctx.strokeStyle = "#2b354f";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    if (interacting) {
+      ctx.moveTo(4, 1);
+      ctx.lineTo(13, -3.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(14, -4, 3.6 + Math.sin(time * 28) * 0.9, 0, Math.PI * 2);
+      ctx.fillStyle = player.interactColor;
+      ctx.shadowColor = player.interactColor;
+      ctx.shadowBlur = 12;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.moveTo(3, 1);
+      ctx.lineTo(4 - stride * 4.5, 6.5);
+      ctx.stroke();
+    }
+
+    ctx.restore();
     ctx.restore();
   }
 
