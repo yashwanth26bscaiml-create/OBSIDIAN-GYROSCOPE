@@ -324,6 +324,7 @@
   // Entities
   let prisms = [];
   let polarityBlocks = [];
+  let cleavagePlanes = [];
   let shards = [];
   let mines = [];
   let pulses = [];
@@ -334,6 +335,7 @@
   let shardTimer = 1.2;
   let mineTimer = 3.2;
   let pulseTimer = 7.5;
+  let cleavageTimer = 5.2;
 
   // Input state
   const keys = new Set();
@@ -487,6 +489,7 @@
 
     prisms = [];
     polarityBlocks = [];
+    cleavagePlanes = [];
     shards = [];
     mines = [];
     pulses = [];
@@ -496,6 +499,7 @@
     shardTimer = 1.1;
     mineTimer = 3.0;
     pulseTimer = 8.0;
+    cleavageTimer = 5.2;
 
     resetPlayer();
     spawnPrism();
@@ -600,6 +604,25 @@
   }
 
   // Spawners
+  function spawnCleavagePlane() {
+    const angle = Math.random() * Math.PI;
+    const offset = (Math.random() - 0.5) * arena.radius * 0.72;
+    const nx = -Math.sin(angle);
+    const ny = Math.cos(angle);
+    cleavagePlanes.push({
+      cx: arena.cx + nx * offset,
+      cy: arena.cy + ny * offset,
+      angle,
+      len: arena.radius * 1.95,
+      warn: 1.45,
+      maxWarn: 1.45,
+      shattered: false,
+      life: 0.45,
+      maxLife: 0.45,
+      halfWidth: 16,
+    });
+  }
+
   function spawnPolarityBlock(polarity = Math.random() < 0.5 ? 1 : -1) {
     const angle = Math.random() * Math.PI * 2;
     const dist = arena.radius * (0.32 + Math.random() * 0.44);
@@ -995,6 +1018,48 @@
       if (pulseTimer <= 0) {
         spawnPulse();
         pulseTimer = Math.max(4.4, 8.2 - wave * 0.35);
+      }
+    }
+
+    // Shattering obsidian cleavage planes
+    cleavageTimer -= dt;
+    if (cleavageTimer <= 0) {
+      spawnCleavagePlane();
+      cleavageTimer = Math.max(3.6, 6.8 - wave * 0.3);
+    }
+
+    for (let i = cleavagePlanes.length - 1; i >= 0; i--) {
+      const cp = cleavagePlanes[i];
+      if (!cp.shattered) {
+        cp.warn -= dt;
+        if (cp.warn <= 0) {
+          cp.shattered = true;
+          shake = Math.max(shake, 10);
+          audio.shatter();
+          applyQuarryForce(cp.cx, cp.cy, 1.3);
+
+          const dx = Math.cos(cp.angle);
+          const dy = Math.sin(cp.angle);
+          // Burst of obsidian glass shards along the cleavage line
+          for (let s = -4; s <= 4; s++) {
+            const sx = cp.cx + dx * (s * arena.radius * 0.16);
+            const sy = cp.cy + dy * (s * arena.radius * 0.16);
+            spawnGlassShatter(sx, sy, s % 2 === 0 ? "#ffb72b" : "#94a3b8", 4);
+          }
+
+          // Damage player if standing on the fault line without dashing
+          const nx = -dy;
+          const ny = dx;
+          const perpDist = Math.abs((player.x - cp.cx) * nx + (player.y - cp.cy) * ny);
+          if (perpDist < cp.halfWidth + player.radius * 0.65 && player.dashTime <= 0) {
+            damagePlayer(cp.cx, cp.cy);
+          }
+        }
+      } else {
+        cp.life -= dt;
+        if (cp.life <= 0) {
+          cleavagePlanes.splice(i, 1);
+        }
       }
     }
 
@@ -1928,6 +1993,58 @@
     }
   }
 
+  function drawCleavagePlanes() {
+    for (const cp of cleavagePlanes) {
+      ctx.save();
+      ctx.translate(cp.cx, cp.cy);
+      ctx.rotate(cp.angle);
+      const half = cp.len * 0.5;
+
+      if (!cp.shattered) {
+        const progress = 1 - cp.warn / cp.maxWarn;
+        const blink = 0.55 + 0.45 * Math.sin(time * (14 + progress * 22));
+        // Warning danger band
+        ctx.fillStyle = `rgba(255, 93, 31, ${(0.06 + progress * 0.18) * blink})`;
+        ctx.fillRect(-half, -cp.halfWidth, cp.len, cp.halfWidth * 2);
+
+        // Pulsing dashed cleavage edge lines
+        ctx.strokeStyle = `rgba(255, 183, 43, ${(0.4 + progress * 0.6) * blink})`;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.moveTo(-half, -cp.halfWidth);
+        ctx.lineTo(half, -cp.halfWidth);
+        ctx.moveTo(-half, cp.halfWidth);
+        ctx.lineTo(half, cp.halfWidth);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Central glowing fault seam
+        ctx.strokeStyle = `rgba(255, 224, 130, ${0.45 + progress * 0.55})`;
+        ctx.lineWidth = 1.5 + progress * 2;
+        ctx.shadowColor = "#ff5d1f";
+        ctx.shadowBlur = 12 * progress;
+        ctx.beginPath();
+        ctx.moveTo(-half, 0);
+        ctx.lineTo(half, 0);
+        ctx.stroke();
+      } else {
+        const alpha = Math.max(0, cp.life / cp.maxLife);
+        ctx.fillStyle = `rgba(255, 240, 200, ${alpha * 0.55})`;
+        ctx.fillRect(-half, -cp.halfWidth * (0.4 + alpha * 0.7), cp.len, cp.halfWidth * 2 * (0.4 + alpha * 0.7));
+        ctx.strokeStyle = `rgba(255, 110, 40, ${alpha})`;
+        ctx.lineWidth = 3 * alpha;
+        ctx.shadowColor = "#ff5d1f";
+        ctx.shadowBlur = 20 * alpha;
+        ctx.beginPath();
+        ctx.moveTo(-half, 0);
+        ctx.lineTo(half, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.save();
     if (shake > 0.2) {
@@ -1935,6 +2052,7 @@
     }
 
     drawQuarry();
+    drawCleavagePlanes();
     drawCentralGyroscope();
     drawTiltingPlatforms();
     drawEmbers();
