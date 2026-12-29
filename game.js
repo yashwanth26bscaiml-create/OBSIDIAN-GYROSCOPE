@@ -100,6 +100,9 @@
   let basaltCracks = [];
   let quarryVents = [];
   let bgEmbers = [];
+  let lavaRivers = [];
+  let obsidianRocks = [];
+  let crystalClusters = [];
 
   function buildQuarryGeometry() {
     const cx = width * 0.5;
@@ -116,6 +119,78 @@
         x: cx + Math.cos(a) * (radius + 6),
         y: cy + Math.sin(a) * (radius + 6),
         glow: 0,
+      });
+    }
+
+    // Outer lava rivers radiating beneath the dark quarry cliffs
+    lavaRivers = [];
+    const maxDim = Math.hypot(width, height) * 0.62;
+    const riverCount = 6;
+    for (let i = 0; i < riverCount; i++) {
+      const pts = [];
+      let a = (Math.PI * 2 * i) / riverCount + 0.18 + (Math.random() - 0.5) * 0.25;
+      let r = radius * 0.96;
+      pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+      const steps = 6;
+      for (let s = 0; s < steps; s++) {
+        r += (maxDim - radius * 0.96) / steps;
+        a += (Math.random() - 0.5) * 0.24;
+        pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+      }
+      lavaRivers.push({
+        pts,
+        width: 18 + Math.random() * 24,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // Dark faceted obsidian rock outcrops framing the outer quarry rim
+    obsidianRocks = [];
+    const rockCount = 22;
+    for (let i = 0; i < rockCount; i++) {
+      const a = (Math.PI * 2 * i) / rockCount + (Math.random() - 0.5) * 0.16;
+      const dist = radius + 42 + Math.random() * Math.max(40, Math.min(width, height) * 0.18);
+      const size = 28 + Math.random() * 44;
+      const verts = [];
+      const sides = 5 + Math.floor(Math.random() * 3);
+      for (let v = 0; v < sides; v++) {
+        const va = (Math.PI * 2 * v) / sides;
+        const vr = size * (0.68 + Math.random() * 0.48);
+        verts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
+      }
+      obsidianRocks.push({
+        x: cx + Math.cos(a) * dist,
+        y: cy + Math.sin(a) * dist,
+        angle: a,
+        size,
+        verts,
+        shade: 11 + Math.floor(Math.random() * 14),
+      });
+    }
+
+    // Glowing volcanic crystal formations tucked into the obsidian ledges
+    crystalClusters = [];
+    const clusterCount = 12;
+    for (let i = 0; i < clusterCount; i++) {
+      const a = (Math.PI * 2 * i) / clusterCount + 0.12 + (Math.random() - 0.5) * 0.22;
+      const dist = radius + 34 + Math.random() * Math.max(36, Math.min(width, height) * 0.16);
+      const huePick = i % 3;
+      const color = huePick === 0 ? "#4fd8f2" : huePick === 1 ? "#ff9f2b" : "#8b72ff";
+      const shardsInCluster = [];
+      const count = 3 + Math.floor(Math.random() * 2);
+      for (let s = 0; s < count; s++) {
+        shardsInCluster.push({
+          angle: a + Math.PI + (s - (count - 1) * 0.5) * 0.42 + (Math.random() - 0.5) * 0.16,
+          len: 18 + Math.random() * 26,
+          w: 5 + Math.random() * 5.5,
+        });
+      }
+      crystalClusters.push({
+        x: cx + Math.cos(a) * dist,
+        y: cy + Math.sin(a) * dist,
+        color,
+        phase: Math.random() * Math.PI * 2,
+        shards: shardsInCluster,
       });
     }
 
@@ -804,27 +879,107 @@
   }
 
   function drawQuarry() {
-    // Deep volcanic background
+    // Deep volcanic background with warm magma halo around the quarry pit
     const bgGrad = ctx.createRadialGradient(
       arena.cx,
       arena.cy,
-      arena.radius * 0.1,
+      arena.radius * 0.35,
       arena.cx,
       arena.cy,
-      Math.max(width, height) * 0.72
+      Math.max(width, height) * 0.78
     );
-    bgGrad.addColorStop(0, "#1c1926");
-    bgGrad.addColorStop(0.55, "#0d0f17");
+    bgGrad.addColorStop(0, "#2b1615");
+    bgGrad.addColorStop(0.45, "#14101a");
     bgGrad.addColorStop(1, "#05060a");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
+
+    // Flowing molten lava rivers beneath the outer cliffs
+    for (const rv of lavaRivers) {
+      const pulse = 0.65 + 0.25 * Math.sin(time * 1.7 + rv.phase);
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      rv.pts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.strokeStyle = `rgba(180, 40, 12, ${0.42 * pulse})`;
+      ctx.lineWidth = rv.width + 18;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 93, 31, ${0.65 * pulse})`;
+      ctx.lineWidth = rv.width * 0.72;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 210, 95, ${0.55 * pulse})`;
+      ctx.lineWidth = rv.width * 0.28;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Dark faceted obsidian rock outcrops around the outer quarry
+    for (const rock of obsidianRocks) {
+      ctx.save();
+      ctx.translate(rock.x, rock.y);
+      ctx.beginPath();
+      rock.verts.forEach((v, idx) => {
+        if (idx === 0) ctx.moveTo(v.x, v.y);
+        else ctx.lineTo(v.x, v.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = `rgb(${rock.shade}, ${rock.shade + 3}, ${rock.shade + 11})`;
+      ctx.fill();
+
+      // Inner dark glassy facet plane
+      ctx.beginPath();
+      rock.verts.forEach((v, idx) => {
+        if (idx === 0) ctx.moveTo(v.x * 0.55, v.y * 0.55 - 4);
+        else ctx.lineTo(v.x * 0.55, v.y * 0.55 - 4);
+      });
+      ctx.closePath();
+      ctx.fillStyle = `rgba(54, 66, 98, 0.35)`;
+      ctx.fill();
+
+      // Subtle lava rim highlight on the side facing the pit
+      ctx.strokeStyle = "rgba(255, 118, 42, 0.26)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Glowing crystal formations nestled in the basalt cliffs
+    for (const cl of crystalClusters) {
+      const glint = 0.55 + 0.3 * Math.sin(time * 2.2 + cl.phase);
+      ctx.save();
+      ctx.translate(cl.x, cl.y);
+      ctx.shadowColor = cl.color;
+      ctx.shadowBlur = 14 * glint;
+      for (const sh of cl.shards) {
+        ctx.save();
+        ctx.rotate(sh.angle);
+        ctx.beginPath();
+        ctx.moveTo(0, -sh.w);
+        ctx.lineTo(sh.len, 0);
+        ctx.lineTo(0, sh.w);
+        ctx.lineTo(-sh.w * 0.6, 0);
+        ctx.closePath();
+        ctx.fillStyle = cl.color;
+        ctx.globalAlpha = 0.52 + glint * 0.28;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
 
     // Outer stepped basalt rim
     traceOctagon(arena.cx, arena.cy, arena.radius + 36);
     ctx.fillStyle = "#0b0d14";
     ctx.fill();
-    ctx.strokeStyle = "rgba(255, 93, 31, 0.22)";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(255, 93, 31, 0.32)";
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
     traceOctagon(arena.cx, arena.cy, arena.radius + 16);
